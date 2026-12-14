@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "catalog.v1.json",
+  "title": "catalog.yml",
+  "description": "The category list and which definitions are in which. Cross-checks (every category id defined and used, the definitions exist and are all listed, unique labels) are made by scripts/build_index.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["categories", "definitions"],
+  "properties": {
+    "categories": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"},
+          "label": {"type": "string", "minLength": 1, "maxLength": 60}
+        }
+      }
+    },
+    "definitions": {
+      "type": "object",
+      "propertyNames": {"pattern": "^(workspace|service)/[a-z0-9][a-z0-9-]{0,62}$"},
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 3,
+        "uniqueItems": true,
+        "items": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"}
+      }
+    }
+  }
+}

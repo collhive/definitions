@@ -1,0 +1,99 @@
+# CollHive definitions
+
+Importable **definitions** for [CollHive](https://github.com/collhive/collhive): complete
+workspaces (execution environments) and services, kept outside CollHive and versioned on their own.
+
+## What a definition is
+
+A definition describes everything an admin would otherwise set up by hand:
+
+- a **workspace**: the base image, packages, Python and Node settings, declared tools, limits;
+- a **service**: its code (the entry file), packages, network allowlist, sign-in mode, limits and the
+  *names* of the secrets it reads.
+
+A definition never holds a secret value, an OAuth client, an API key or an "enabled" switch. What
+you import starts **disabled** (a service also unpublished); you fill in the secrets, try it,
+and enable or publish it yourself.
+
+A definition is a folder:
+
+```
+workspaces/<id>/<version>/definition.yaml
+services/<id>/<version>/definition.yaml, the entry file (e.g. service.py), README.md
+```
+
+`schema/definition.v1.json` is the JSON Schema every `definition.yaml` is validated against. It is
+generated from CollHive's own models and copied here.
+
+## Importing
+
+**By adding this repository as a source** (needs the backend to reach the internet):
+in **CollHive Studio** go to **System -> Definition sources**, add a source with the base URL
+
+```
+https://raw.githubusercontent.com/collhive/definitions/master/
+```
+
+then use **Start from a definition** on the Environments or Services page. CollHive downloads exactly
+the files `index.json` lists, refuses any whose size or sha256 differs, shows a preview, and creates
+the record only when you press Use. It records the source and version, and offers "Update available"
+when a newer version appears (an update never applies itself).
+
+**From a file**: zip a version folder (`definition.yaml`, the entry file, the optional README) and use
+**Import definition** on the same pages. An air-gapped install can serve a copy of this repository
+from an internal web server and add that URL as a source.
+
+## Versioning
+
+- A version is a folder named by a semantic version (`1.0.0`).
+- **A released version is immutable.** Never edit the files of a version folder once it is merged: a
+  change is a new version folder. `id` and `version` inside `definition.yaml` must match the folders.
+- `index.json` pins each version by its path and the sha256 and size of every file.
+
+## Contributing
+
+1. Copy the latest version folder of a definition (or start a new `services/<id>/1.0.0/`).
+2. Edit `definition.yaml` (see the schema) and the code; put the new version in its own folder.
+3. Run `pip install -r requirements.txt`, then `python scripts/build_index.py` to regenerate `index.json`, and `python -m pytest tests`.
+4. Open a pull request. CI validates every `definition.yaml` against the schema, runs the tests and
+   fails if `index.json` is stale.
+
+`scripts/build_index.py` reads each `definition.yaml` with PyYAML, exactly as CollHive does (`pip install -r requirements.txt`), and refuses any file in a version folder other than `definition.yaml`, `README.md` and the entry file.
+
+## Categories (`catalog.yml`)
+
+CollHive's catalogue can be filtered by category. The categories are catalogue metadata kept in one
+file at the root, `catalog.yml`, not in `definition.yaml`; so changing a definition's categories
+never needs a new version, and CollHive versions that don't know categories still import every
+definition. `build_index.py` copies the list into `index.json` (a top-level `categories` and, on each
+definition, its category ids; `index_schema` stays `1`, the fields are additive).
+
+```yaml
+categories:
+  - id: files
+    label: Files & storage
+definitions:
+  service/smb-share: [files]
+```
+
+- **Add a definition**: add a line under `definitions:` keyed `<kind>/<id>` (`service/...` or
+  `workspace/...`) listing **1 to 3** category ids. Every definition in the tree must be listed.
+- **Add a category**: together with the first definition that needs it, add `{id, label}` under
+  `categories:` (an id of lower-case letters, digits and hyphens; a label of up to 60 characters).
+  The order there is the order CollHive shows. A category nobody uses is not kept.
+- **Checks** (`python scripts/build_index.py`, and CI's `--check`) refuse, naming the offender: a
+  category used but not defined; a defined category with no definition; a definition missing from
+  `catalog.yml`; an entry for a definition that does not exist; 0 or more than 3 categories; a
+  category id or label defined twice; a malformed file. CI also validates the file's shape against
+  `schema/catalog.v1.json`.
+
+## Licence
+
+The definitions in this repository are licensed under the [Apache License 2.0](LICENSE)
+(`Apache-2.0`): you may use, copy, change and share them, in your own CollHive or anywhere else,
+including privately changed copies. A contribution is accepted under the same licence (section 5).
+
+The licence covers the definitions themselves. The software a definition installs when it is
+built (packages, base images, extensions such as Blender's) keeps its own licence; where a
+definition pins third-party files, its README says what they are and how they are licensed.
+CollHive itself is a separate project under the GNU AGPL v3.0.

@@ -1,0 +1,15 @@
+# Which category each definition is listed under in CollHive's catalogue (see README.md, "catalog.yml").
+# A definition has 1 to 3 categories. A category with no definition is refused.
+categories:
+  - id: files
+    label: Files & storage
+  - id: web
+    label: Web
+  - id: media
+    label: Media & graphics
+
+definitions:
+  service/smb-share: [files]
+  service/fetch-page: [web]
+  service/fetch-page-js: [web]
+  workspace/blender: [media]

@@ -1,0 +1,18 @@
+kind: service
+id: fetch-page
+name: Web page reader (text browser)
+description: Fetches a public web page and returns its text, rendered by the w3m text browser. It reaches any
+  public website on ports 80 and 443, sends only the page address, and holds no credentials.
+version: 1.0.0
+requires:
+  definition_schema: 1
+  context_api: 1
+runtime: python
+entry: service.py
+packages:
+- w3m
+pip_packages: []
+npm_packages: []
+network_access: public_web
+auth_type: none
+call_timeout_seconds: 30

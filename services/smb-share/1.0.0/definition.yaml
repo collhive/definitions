@@ -1,0 +1,20 @@
+kind: service
+id: smb-share
+name: Windows file shares (SMB)
+description: Lists folders and reads text files on a Windows file server as the employee who asks, signing
+  in with their own username and password.
+version: 1.0.0
+requires:
+  definition_schema: 1
+  context_api: 1
+runtime: python
+entry: service.py
+pip_packages:
+- smbprotocol>=1.15,<2
+npm_packages: []
+auth_type: static_api_key
+credential_scope: per_user
+credential_scheme: basic
+network_allowlist:
+- files.example.com:445
+call_timeout_seconds: 60

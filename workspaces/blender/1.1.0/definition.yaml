@@ -1,0 +1,327 @@
+kind: workspace
+id: blender
+name: Blender rendering workspace
+description: Blender 5.2.3 LTS (the official blender.org release) running headless, with USD and Alembic
+  import and export, glTF, FBX, OBJ, STL and PLY, and nine extensions from extensions.blender.org
+  (LoopTools, Bool Tool, Extra Mesh Objects, Extra Curve Objects, Tissue, Sun Position, Archimesh,
+  Cell Fracture, Add Camera Rigs) already installed. Python with numpy, pillow, scipy and trimesh. A
+  session keeps /work between calls, so a scene can be built, rendered and refined across turns. Cycles
+  renders on one CPU (with optional denoising), so keep scenes and samples small. No internet, no GPU.
+version: 1.1.0
+requires:
+  definition_schema: 1
+base_image: debian:trixie-slim
+packages:
+- libegl1
+- libgl1
+- libgl1-mesa-dri
+- libglx-mesa0
+- libice6
+- libopengl0
+- libsm6
+- libx11-6
+- libxext6
+- libxfixes3
+- libxi6
+- libxkbcommon0
+- libxrender1
+files:
+- url: https://download.blender.org/release/Blender5.2/blender-5.2.3-linux-x64.tar.xz
+  sha256: 78486c018b4443efe5e75ab54c290ed8c15abafd249b862c2c9ce2530a918eec
+  path: /opt/blender
+  unpack: true
+  strip_components: 1
+- url: https://extensions.blender.org/download/sha256:ff1ca3b3fff73094379da8b1fa2c1acbc9d88d26b7dfc73bb9de5941a6b50108/add-on-looptools-v4.7.7.zip
+  sha256: ff1ca3b3fff73094379da8b1fa2c1acbc9d88d26b7dfc73bb9de5941a6b50108
+  path: /opt/blender/5.2/extensions/system/looptools
+  unpack: true
+- url: https://extensions.blender.org/download/sha256:d3a282db25925d115dd1a7638aa28116f2f9198423b0afb6179e8127d59c06e1/add-on-bool-tool-v2.1.0.zip
+  sha256: d3a282db25925d115dd1a7638aa28116f2f9198423b0afb6179e8127d59c06e1
+  path: /opt/blender/5.2/extensions/system/bool_tool
+  unpack: true
+- url: https://extensions.blender.org/download/sha256:c85ce4bb2820d5af26b4dad66bf1a0fdeb4bfeffc668c5e4f098f1e416ed434b/add-on-extra-mesh-objects-v0.4.1.zip
+  sha256: c85ce4bb2820d5af26b4dad66bf1a0fdeb4bfeffc668c5e4f098f1e416ed434b
+  path: /opt/blender/5.2/extensions/system/extra_mesh_objects
+  unpack: true
+- url: https://extensions.blender.org/download/sha256:4ca91ce5563d094694b2c7f1fc9acece8b5ba8f5dd017a49f080e9cfa5553909/add-on-extra-curve-objectes-v0.2.0.zip
+  sha256: 4ca91ce5563d094694b2c7f1fc9acece8b5ba8f5dd017a49f080e9cfa5553909
+  path: /opt/blender/5.2/extensions/system/extra_curve_objectes
+  unpack: true
+- url: https://extensions.blender.org/download/sha256:997e91148732becfd338c58abd605dbbfed4b4125c6d7f0a77951846d67a82fd/add-on-tissue-v0.3.76.zip
+  sha256: 997e91148732becfd338c58abd605dbbfed4b4125c6d7f0a77951846d67a82fd
+  path: /opt/blender/5.2/extensions/system/tissue
+  unpack: true
+- url: https://extensions.blender.org/download/sha256:b8a83c2ff04fad709687de51065faf6add52e824ec06fef22b4a95fe98955856/add-on-sun-position-v4.4.0.zip
+  sha256: b8a83c2ff04fad709687de51065faf6add52e824ec06fef22b4a95fe98955856
+  path: /opt/blender/5.2/extensions/system/sun_position
+  unpack: true
+- url: https://extensions.blender.org/download/sha256:44745a86dd472e296e06cd45c511e002a1105512a73009cb0018c87611d18d87/add-on-archimesh-v1.2.5.zip
+  sha256: 44745a86dd472e296e06cd45c511e002a1105512a73009cb0018c87611d18d87
+  path: /opt/blender/5.2/extensions/system/archimesh
+  unpack: true
+- url: https://extensions.blender.org/download/sha256:878bbd46e0c735da689101aeed9ebe99f18c0d8d0cbd2e9e17ed8cda6b264fb2/add-on-cell-fracture-v0.2.1.zip
+  sha256: 878bbd46e0c735da689101aeed9ebe99f18c0d8d0cbd2e9e17ed8cda6b264fb2
+  path: /opt/blender/5.2/extensions/system/cell_fracture
+  unpack: true
+- url: https://extensions.blender.org/download/sha256:548ecf6372563948f5b3cf292dd01a3209f77ef730eb38b0197cd50ffd7377cd/add-on-add-camera-rigs-v1.9.2.zip
+  sha256: 548ecf6372563948f5b3cf292dd01a3209f77ef730eb38b0197cd50ffd7377cd
+  path: /opt/blender/5.2/extensions/system/add_camera_rigs
+  unpack: true
+python_enabled: true
+pip_packages:
+- numpy==2.5.4
+- pillow==13.0.0
+- scipy==1.18.1
+- trimesh==5.2.0
+internet_access: false
+exec_tool_enabled: true
+idle_timeout_seconds: 3600
+max_lifetime_seconds: 28800
+max_instances: 2
+tools:
+- name: blender_info
+  description: >-
+    Describes a .blend file: Blender version, scenes (render engine, frame range, fps, resolution, active
+    camera), cameras, objects (type, location, materials), materials and lights. Read-only; use it before
+    rendering or editing a file you did not build yourself. `blend` is a path in the session (relative
+    paths start at /work, for example /work/in/scene.blend for a file the employee attached). The result
+    is one BLENDER_INFO line of JSON.
+  input_schema:
+    type: object
+    properties:
+      blend:
+        type: string
+        description: Path of the .blend file.
+        minLength: 1
+    required:
+    - blend
+  argv_template:
+  - /opt/blender/blender
+  - -b
+  - '{blend}'
+  - --python-exit-code
+  - '1'
+  - --python-expr
+  - |-
+    import bpy, sys, json
+    sc = bpy.context.scene
+    def vec(v): return [round(x, 3) for x in v]
+    objs = list(sc.objects)
+    out = dict(
+        blender=bpy.app.version_string,
+        file=bpy.data.filepath,
+        active_scene=sc.name,
+        scenes=[dict(name=s.name, engine=s.render.engine, frame_start=s.frame_start, frame_end=s.frame_end,
+                     frame_current=s.frame_current, fps=s.render.fps,
+                     resolution=[s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage],
+                     camera=s.camera.name if s.camera else None, objects=len(s.objects))
+                for s in bpy.data.scenes],
+        cameras=[dict(name=o.name, location=vec(o.location), lens=o.data.lens) for o in objs if o.type == "CAMERA"],
+        lights=[dict(name=o.name, kind=o.data.type, energy=o.data.energy, location=vec(o.location))
+                for o in objs if o.type == "LIGHT"],
+        objects=[dict(name=o.name, type=o.type, location=vec(o.location), dimensions=vec(o.dimensions),
+                      materials=[m.name for m in (o.data.materials if hasattr(o.data, "materials") else []) if m])
+                 for o in objs[:200]],
+        objects_total=len(objs),
+        materials=[m.name for m in bpy.data.materials],
+        images=[i.name for i in bpy.data.images if i.name != "Render Result"],
+    )
+    print("BLENDER_INFO " + json.dumps(out))
+  timeout_seconds: 120
+  read_only: true
+- name: blender_render
+  description: >-
+    Renders ONE frame of a .blend file to an image with Blender 5.2, headless, on a single CPU and in 2 GiB
+    of memory (no GPU). Everything in /work and /tmp is memory-backed and counts against the same 2 GiB,
+    so delete old renders and scratch files you no longer need (a file sent to the employee stays under
+    /work/out/.delivered until you remove it). A render that runs out of memory is killed: exit code 137
+    means out of memory; reduce the size or samples and delete files. Files written under /work/out are
+    sent to the employee as attachments after the call, which is the default for `output`; a delivered file
+    leaves /work/out, so keep your own copy elsewhere if you need it again. Engines: CYCLES (path tracer,
+    CPU; about 30 s for 640x360 at 32 samples on a simple scene, time grows with pixels x samples) and
+    BLENDER_WORKBENCH (fast flat or clay preview, a few seconds, no real lighting). `denoise` ("on",
+    Cycles only, default "off") removes the noise of a low sample count with OpenImageDenoise, for about
+    10 s more at 640x360, but it needs about 1 GiB of memory per megapixel on top of the render, so it
+    is refused above 1 million pixels (1280x720); 32 samples with denoise often looks better than 64
+    without. EEVEE is
+    not offered here: its first render in a session compiles shaders on the CPU, takes about 80 s and
+    nearly the whole 2 GiB of memory (it can still be tried from blender_run_script with
+    scene.render.engine = "BLENDER_EEVEE", on a simple scene with an empty /work). Always preview
+    first: Workbench, or Cycles at 25 to 50 percent size and 16 to 32 samples, then raise quality once the
+    scene looks right. Each side is at most 4096 pixels and width x height at most 8.4 million pixels
+    (3840x2160 is the largest); larger renders run out of memory and are refused with an ERROR line. The
+    call can run up to an hour. The format follows the extension of `output`: .png, .jpg, .jpeg or .exr,
+    anything else is refused. `output` may be blend-relative (//render.png). The result is a
+    BLENDER_RENDER line with the real file path, its size and the seconds spent. Rendering does not
+    change the .blend file. For several frames (an animation) or other render settings, use
+    blender_run_script, which can run up to an hour; the exec tool stops after 5 minutes.
+  input_schema:
+    type: object
+    properties:
+      blend:
+        type: string
+        description: Path of the .blend file.
+        minLength: 1
+      frame:
+        type: integer
+        description: Frame number to render.
+        default: 1
+      engine:
+        type: string
+        description: Render engine.
+        enum:
+        - CYCLES
+        - BLENDER_WORKBENCH
+        default: CYCLES
+      samples:
+        type: integer
+        description: Samples per pixel (Cycles). Ignored by Workbench.
+        minimum: 1
+        maximum: 4096
+        default: 32
+      width:
+        type: integer
+        description: Width in pixels, at most 4096. The scene's resolution percentage is set to 100.
+        minimum: 16
+        maximum: 4096
+        default: 960
+      height:
+        type: integer
+        description: Height in pixels, at most 4096 (width x height at most 8.4 million).
+        minimum: 16
+        maximum: 4096
+        default: 540
+      output:
+        type: string
+        description: Where to write the image (.png, .jpg, .jpeg or .exr). The default is delivered to the employee.
+        minLength: 1
+        default: /work/out/render.png
+      denoise:
+        type: string
+        description: Denoise a Cycles render with OpenImageDenoise ("on" or "off"); "on" is limited to 1 million pixels (1280x720). Ignored by Workbench.
+        enum:
+        - 'on'
+        - 'off'
+        default: 'off'
+    required:
+    - blend
+  argv_template:
+  - /opt/blender/blender
+  - -b
+  - '{blend}'
+  - --python-exit-code
+  - '1'
+  - --python-expr
+  - |-
+    import bpy, sys, os, time, json
+    a = sys.argv[sys.argv.index("--") + 1:]
+    frame, engine, samples, width, height, output, denoise = int(a[0]), a[1], int(a[2]), int(a[3]), int(a[4]), a[5], a[6] == "on"
+    sc = bpy.context.scene
+    kinds = dict(zip([".png", ".jpg", ".jpeg", ".exr"], ["PNG", "JPEG", "JPEG", "OPEN_EXR"]))
+    output = os.path.abspath(bpy.path.abspath(output))
+    ext = os.path.splitext(output)[1].lower()
+    if ext not in kinds:
+        raise SystemExit("ERROR: the output file must end in .png, .jpg, .jpeg or .exr, not " + repr(ext))
+    if width * height > 8400000:
+        raise SystemExit("ERROR: " + str(width) + "x" + str(height) + " is too large for 2 GiB of memory (at most 8.4 million pixels, 3840x2160)")
+    if denoise and engine == "CYCLES" and width * height > 1000000:
+        raise SystemExit("ERROR: denoising needs about 1 GiB per megapixel, so it is limited to 1 million pixels (1280x720); use denoise off or a smaller size")
+    if sc.camera is None:
+        raise SystemExit("ERROR: the scene has no active camera (set scene.camera)")
+    sc.render.engine = engine
+    if engine == "CYCLES":
+        sc.cycles.device = "CPU"
+        sc.cycles.samples = samples
+        sc.cycles.use_denoising = denoise
+    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = width, height, 100
+    sc.render.image_settings.file_format = kinds[ext]
+    sc.render.use_file_extension = False
+    os.makedirs(os.path.dirname(output), exist_ok=True)
+    sc.render.filepath = output
+    sc.frame_set(frame)
+    t0 = time.time()
+    bpy.ops.render.render(write_still=True)
+    print("BLENDER_RENDER " + json.dumps(dict(file=output, bytes=os.path.getsize(output), engine=engine,
+                                              seconds=round(time.time() - t0, 1))))
+  - --
+  - '{frame}'
+  - '{engine}'
+  - '{samples}'
+  - '{width}'
+  - '{height}'
+  - '{output}'
+  - '{denoise}'
+  timeout_seconds: 3600
+- name: blender_run_script
+  description: >-
+    Runs a Python (bpy) script in Blender 5.2.3 LTS, headless: `blender -b [blend] --python script`. Write
+    the script to /work first (write_file or a helper), then call this. The script sees the file already
+    loaded (bpy.data, bpy.context.scene). With `save` true the .blend is saved over itself afterwards (no
+    .blend1 backup), only if the script finished without an error and did not call sys.exit(); the line
+    `BLENDER_SAVED <path>` in the result confirms a save, and without it nothing was saved; without a
+    `blend` the script starts from Blender's default scene and must save itself
+    (bpy.ops.wm.save_as_mainfile(filepath=...)). The script's prints and errors come back as the result,
+    and a Python error makes the call fail. Use it to build or change scenes, import or export models, or
+    set up animation. Formats: USD (bpy.ops.wm.usd_export / usd_import: .usd, .usda, .usdc, .usdz, with
+    animation, materials and instancing; the pxr Python API is importable too) and Alembic
+    (bpy.ops.wm.alembic_export / alembic_import), glTF (bpy.ops.export_scene.gltf / import_scene.gltf), FBX
+    (export_scene.fbx / import_scene.fbx); OBJ, STL and PLY are built in (bpy.ops.wm.obj_export,
+    stl_export, ply_export and the matching imports). Extensions, already enabled in the script's
+    session: LoopTools (mesh.looptools_circle, _flatten, _relax, _space, _curve, _bridge: edit mode),
+    Bool Tool (object.boolean_auto_difference, _union, _intersect, _slice on the selected objects),
+    Extra Mesh Objects (mesh.primitive_gear, mesh.primitive_diamond_add, mesh.add_mesh_rock,
+    mesh.menger_sponge_add and about 30 more), Extra Curve Objects (curve.spirals, curve.torus_knot_plus,
+    curve.celtic_links and more), Tissue (object.dual_mesh, object.tissue_tessellate, reaction diffusion,
+    weights from curvature), Sun Position (the scene.sun_pos_properties settings and the
+    bl_ext.system.sun_position.sun_calc functions: where the sun is for a place, date and time),
+    Archimesh (mesh.archimesh_room, _door, _window, _column, _stairs and more), Cell Fracture
+    (object.add_fracture_cell_objects) and Add Camera Rigs (object.build_camera_rig). Their operators need
+    a selected active object or edit mode like in the interface; operators that read the mouse or the 3D
+    viewport (F2, MeasureIt drawing) do not work headless and are not installed. Other extensions from
+    extensions.blender.org are not installed and cannot be downloaded (no internet). Blender's own Python
+    has numpy; pillow, scipy and trimesh from the workspace's Python also import (the script's session
+    puts their folder after Blender's, so Blender's numpy is the one used). Single frames are better
+    rendered with blender_render; use this tool for animations (bpy.ops.render.render(animation=True), a
+    long run that exec's 5-minute limit would cut) and for EEVEE, which needs about 2 GiB and about 80 s
+    for its first render, so only a simple scene and an empty /work. /work and /tmp are memory-backed and
+    count against the 2 GiB: delete files you no longer need; exit code 137 means out of memory. Starting
+    Blender and the extensions takes about 10 s. The call can run up to an hour.
+  input_schema:
+    type: object
+    properties:
+      script_path:
+        type: string
+        description: Path of the Python script in the session.
+        minLength: 1
+      blend:
+        type: string
+        description: .blend file to load first. Omit to start from the default scene.
+        minLength: 1
+      save:
+        type: boolean
+        description: Save the .blend file after the script succeeds. Needs `blend`.
+    required:
+    - script_path
+  argv_template:
+  - /opt/blender/blender
+  - -b
+  - --offline-mode
+  - when: blend
+    tokens:
+    - '{blend}'
+  - --python-exit-code
+  - '1'
+  - --python-expr
+  - |-
+    import sys, glob, addon_utils
+    sys.path += [p for p in glob.glob("/opt/collhive/python/lib/python3.*/site-packages") if p not in sys.path]
+    for _n in ("looptools", "bool_tool", "extra_mesh_objects", "extra_curve_objectes", "tissue", "sun_position", "archimesh", "cell_fracture", "add_camera_rigs"):
+        if not addon_utils.enable("bl_ext.system." + _n, default_set=True, persistent=False):
+            print("EXTENSION_NOT_LOADED " + _n)
+  - --python
+  - '{script_path}'
+  - when: save
+    tokens:
+    - --python-expr
+    - import bpy; bpy.context.preferences.filepaths.save_version = 0; bpy.ops.wm.save_mainfile(); print("BLENDER_SAVED " + bpy.data.filepath)
+  timeout_seconds: 3600

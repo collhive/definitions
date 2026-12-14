@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tools
+        run: pip install check-jsonschema pytest -r requirements.txt
+      - name: Validate every definition.yaml against the schema
+        run: |
+          find workspaces services -name definition.yaml -print0 \
+            | xargs -0 check-jsonschema --schemafile schema/definition.v1.json
+      - name: Validate catalog.yml against its schema
+        run: check-jsonschema --schemafile schema/catalog.v1.json catalog.yml
+      - name: Test the index generator
+        run: python -m pytest tests
+      - name: index.json is up to date
+        run: python scripts/build_index.py --check

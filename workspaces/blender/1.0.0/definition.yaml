@@ -1,0 +1,240 @@
+kind: workspace
+id: blender
+name: Blender rendering workspace
+description: Blender 4.3 (Debian's package) running headless, with Python and a few libraries (numpy, pillow,
+  scipy, trimesh). A session keeps /work between calls, so a scene can be built, rendered and refined
+  across turns. Cycles renders on one CPU, so keep scenes and samples small. No internet, no GPU.
+version: 1.0.0
+requires:
+  definition_schema: 1
+base_image: debian:trixie-slim
+packages:
+- blender
+- libegl1
+- libgl1-mesa-dri
+- libglx-mesa0
+python_enabled: true
+pip_packages:
+- numpy==2.5.4
+- pillow==13.0.0
+- scipy==1.18.1
+- trimesh==5.2.0
+internet_access: false
+exec_tool_enabled: true
+idle_timeout_seconds: 3600
+max_lifetime_seconds: 28800
+max_instances: 2
+tools:
+- name: blender_info
+  description: >-
+    Describes a .blend file: Blender version, scenes (render engine, frame range, fps, resolution, active
+    camera), cameras, objects (type, location, materials), materials and lights. Read-only; use it before
+    rendering or editing a file you did not build yourself. `blend` is a path in the session (relative
+    paths start at /work, for example /work/in/scene.blend for a file the employee attached). The result
+    is one BLENDER_INFO line of JSON.
+  input_schema:
+    type: object
+    properties:
+      blend:
+        type: string
+        description: Path of the .blend file.
+        minLength: 1
+    required:
+    - blend
+  argv_template:
+  - blender
+  - -b
+  - '{blend}'
+  - --python-exit-code
+  - '1'
+  - --python-expr
+  - |-
+    import bpy, sys, json
+    sc = bpy.context.scene
+    def vec(v): return [round(x, 3) for x in v]
+    objs = list(sc.objects)
+    out = dict(
+        blender=bpy.app.version_string,
+        file=bpy.data.filepath,
+        active_scene=sc.name,
+        scenes=[dict(name=s.name, engine=s.render.engine, frame_start=s.frame_start, frame_end=s.frame_end,
+                     frame_current=s.frame_current, fps=s.render.fps,
+                     resolution=[s.render.resolution_x, s.render.resolution_y, s.render.resolution_percentage],
+                     camera=s.camera.name if s.camera else None, objects=len(s.objects))
+                for s in bpy.data.scenes],
+        cameras=[dict(name=o.name, location=vec(o.location), lens=o.data.lens) for o in objs if o.type == "CAMERA"],
+        lights=[dict(name=o.name, kind=o.data.type, energy=o.data.energy, location=vec(o.location))
+                for o in objs if o.type == "LIGHT"],
+        objects=[dict(name=o.name, type=o.type, location=vec(o.location), dimensions=vec(o.dimensions),
+                      materials=[m.name for m in (o.data.materials if hasattr(o.data, "materials") else []) if m])
+                 for o in objs[:200]],
+        objects_total=len(objs),
+        materials=[m.name for m in bpy.data.materials],
+        images=[i.name for i in bpy.data.images if i.name != "Render Result"],
+    )
+    print("BLENDER_INFO " + json.dumps(out))
+  timeout_seconds: 120
+  read_only: true
+- name: blender_render
+  description: >-
+    Renders ONE frame of a .blend file to an image with Blender 4.3, headless, on a single CPU and in 2 GiB
+    of memory (no GPU). Everything in /work and /tmp is memory-backed and counts against the same 2 GiB,
+    so delete old renders and scratch files you no longer need (a file sent to the employee stays under
+    /work/out/.delivered until you remove it). A render that runs out of memory is killed: exit code 137
+    means out of memory; reduce the size or samples and delete files. Files written under /work/out are
+    sent to the employee as attachments after the call, which is the default for `output`; a delivered file
+    leaves /work/out, so keep your own copy elsewhere if you need it again. Engines: CYCLES (path tracer,
+    CPU; denoising is not available in this build, so use more samples instead; about 25 s for 640x360 at
+    32 samples on a simple scene, time grows with pixels x samples, 1280x720 at 64 samples took about 3
+    minutes) and BLENDER_WORKBENCH (fast flat or clay preview, a few seconds, no real lighting). EEVEE is
+    not offered here: its first render in a session compiles shaders on the CPU, takes 2 minutes or more
+    and about 1.9 GiB, which is the whole memory (it can still be tried from blender_run_script with
+    scene.render.engine = "BLENDER_EEVEE_NEXT", on a simple scene with an empty /work). Always preview
+    first: Workbench, or Cycles at 25 to 50 percent size and 16 to 32 samples, then raise quality once the
+    scene looks right. Each side is at most 4096 pixels and width x height at most 8.4 million pixels
+    (3840x2160 is the largest); larger renders run out of memory and are refused with an ERROR line. The
+    call can run up to an hour. The format follows the extension of `output`: .png, .jpg, .jpeg or .exr,
+    anything else is refused. `output` may be blend-relative (//render.png). The result is a
+    BLENDER_RENDER line with the real file path, its size and the seconds spent. Rendering does not
+    change the .blend file. For several frames (an animation) or other render settings, use
+    blender_run_script, which can run up to an hour; the exec tool stops after 5 minutes.
+  input_schema:
+    type: object
+    properties:
+      blend:
+        type: string
+        description: Path of the .blend file.
+        minLength: 1
+      frame:
+        type: integer
+        description: Frame number to render.
+        default: 1
+      engine:
+        type: string
+        description: Render engine.
+        enum:
+        - CYCLES
+        - BLENDER_WORKBENCH
+        default: CYCLES
+      samples:
+        type: integer
+        description: Samples per pixel (Cycles). Ignored by Workbench.
+        minimum: 1
+        maximum: 4096
+        default: 32
+      width:
+        type: integer
+        description: Width in pixels, at most 4096. The scene's resolution percentage is set to 100.
+        minimum: 16
+        maximum: 4096
+        default: 960
+      height:
+        type: integer
+        description: Height in pixels, at most 4096 (width x height at most 8.4 million).
+        minimum: 16
+        maximum: 4096
+        default: 540
+      output:
+        type: string
+        description: Where to write the image (.png, .jpg, .jpeg or .exr). The default is delivered to the employee.
+        minLength: 1
+        default: /work/out/render.png
+    required:
+    - blend
+  argv_template:
+  - blender
+  - -b
+  - '{blend}'
+  - --python-exit-code
+  - '1'
+  - --python-expr
+  - |-
+    import bpy, sys, os, time, json
+    a = sys.argv[sys.argv.index("--") + 1:]
+    frame, engine, samples, width, height, output = int(a[0]), a[1], int(a[2]), int(a[3]), int(a[4]), a[5]
+    sc = bpy.context.scene
+    kinds = dict(zip([".png", ".jpg", ".jpeg", ".exr"], ["PNG", "JPEG", "JPEG", "OPEN_EXR"]))
+    output = os.path.abspath(bpy.path.abspath(output))
+    ext = os.path.splitext(output)[1].lower()
+    if ext not in kinds:
+        raise SystemExit("ERROR: the output file must end in .png, .jpg, .jpeg or .exr, not " + repr(ext))
+    if width * height > 8400000:
+        raise SystemExit("ERROR: " + str(width) + "x" + str(height) + " is too large for 2 GiB of memory (at most 8.4 million pixels, 3840x2160)")
+    if sc.camera is None:
+        raise SystemExit("ERROR: the scene has no active camera (set scene.camera)")
+    sc.render.engine = engine
+    if engine == "CYCLES":
+        sc.cycles.device = "CPU"
+        sc.cycles.samples = samples
+        sc.cycles.use_denoising = False
+    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = width, height, 100
+    sc.render.image_settings.file_format = kinds[ext]
+    sc.render.use_file_extension = False
+    os.makedirs(os.path.dirname(output), exist_ok=True)
+    sc.render.filepath = output
+    sc.frame_set(frame)
+    t0 = time.time()
+    bpy.ops.render.render(write_still=True)
+    print("BLENDER_RENDER " + json.dumps(dict(file=output, bytes=os.path.getsize(output), engine=engine,
+                                              seconds=round(time.time() - t0, 1))))
+  - --
+  - '{frame}'
+  - '{engine}'
+  - '{samples}'
+  - '{width}'
+  - '{height}'
+  - '{output}'
+  timeout_seconds: 3600
+- name: blender_run_script
+  description: >-
+    Runs a Python (bpy) script in Blender 4.3, headless: `blender -b [blend] --python script`. Write the
+    script to /work first (write_file or a helper), then call this. The script sees the file already
+    loaded (bpy.data, bpy.context.scene). With `save` true the .blend is saved over itself afterwards (no .blend1
+    backup), only if the script finished without an error and did not call sys.exit(); the line
+    `BLENDER_SAVED <path>` in the result confirms a save, and without it nothing was saved; without a `blend` the script starts from Blender's default
+    scene and must save itself (bpy.ops.wm.save_as_mainfile(filepath=...)). The script's prints and
+    errors come back as the result, and a Python error makes the call fail. Use it to build or change
+    scenes, import or export models, or set up animation. Add-ons: only what Debian's Blender package
+    ships. Enabled by default: glTF (bpy.ops.export_scene.gltf / import_scene.gltf) and FBX
+    (export_scene.fbx / import_scene.fbx), Cycles, BVH, SVG import, UV layout, pose library; OBJ, STL and
+    PLY are built in (bpy.ops.wm.obj_export, stl_export, ply_export and the matching imports). Shipped but
+    off: rigify, node_wrangler, copy_global_transform (turn on with `import addon_utils;
+    addon_utils.enable("rigify")`). USD and Alembic are not in this build, and the extensions from
+    extensions.blender.org are not installed and cannot be downloaded (no internet). numpy, pillow,
+    scipy and trimesh also import inside Blender's Python. Single frames are better rendered with
+    blender_render; use this tool for animations (bpy.ops.render.render(animation=True), a long run
+    that exec's 5-minute limit would cut) and for EEVEE, which needs about 1.9 GiB and 2 minutes or more
+    for its first render, so only a simple scene and an empty /work. /work and /tmp are memory-backed
+    and count against the 2 GiB: delete files you no longer need; exit code 137 means out of memory.
+    The call can run up to an hour.
+  input_schema:
+    type: object
+    properties:
+      script_path:
+        type: string
+        description: Path of the Python script in the session.
+        minLength: 1
+      blend:
+        type: string
+        description: .blend file to load first. Omit to start from the default scene.
+        minLength: 1
+      save:
+        type: boolean
+        description: Save the .blend file after the script succeeds. Needs `blend`.
+    required:
+    - script_path
+  argv_template:
+  - blender
+  - -b
+  - when: blend
+    tokens:
+    - '{blend}'
+  - --python-exit-code
+  - '1'
+  - --python
+  - '{script_path}'
+  - when: save
+    tokens:
+    - --python-expr
+    - import bpy; bpy.context.preferences.filepaths.save_version = 0; bpy.ops.wm.save_mainfile(); print("BLENDER_SAVED " + bpy.data.filepath)
+  timeout_seconds: 3600

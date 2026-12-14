@@ -1,0 +1,693 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CollHive definition, schema version 1",
+  "description": "A workspace or service definition (definition.yaml). Generated from backend/schemas/definitions.py - do not edit by hand.",
+  "$defs": {
+    "ArgvGroup": {
+      "additionalProperties": false,
+      "description": "An \"only when\" group of argv tokens: its tokens are\nincluded only when ``when``'s condition holds — an optional parameter\nis given, or a boolean parameter is true. Groups do not nest.",
+      "properties": {
+        "when": {
+          "description": "The parameter the group depends on: an optional parameter (included when given) or a boolean one (included when true).",
+          "title": "When",
+          "type": "string"
+        },
+        "tokens": {
+          "description": "One or more argv tokens, each with the same {param} placeholder syntax.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Tokens",
+          "type": "array"
+        }
+      },
+      "required": [
+        "when",
+        "tokens"
+      ],
+      "title": "ArgvGroup",
+      "type": "object"
+    },
+    "DefinitionRequires": {
+      "additionalProperties": false,
+      "description": "What the importing CollHive must support.",
+      "properties": {
+        "definition_schema": {
+          "description": "The definition format version. This CollHive reads 1.",
+          "minimum": 1,
+          "title": "Definition Schema",
+          "type": "integer"
+        },
+        "context_api": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A service only: the `context` API version its code is written against. A CollHive with an older one refuses the definition.",
+          "title": "Context Api"
+        }
+      },
+      "required": [
+        "definition_schema"
+      ],
+      "title": "DefinitionRequires",
+      "type": "object"
+    },
+    "DefinitionTool": {
+      "additionalProperties": false,
+      "description": "A declared tool of a workspace.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "input_schema": {
+          "additionalProperties": true,
+          "description": "A JSON-Schema object; each property a simple type (string, integer, number, boolean).",
+          "title": "Input Schema",
+          "type": "object"
+        },
+        "argv_template": {
+          "description": "The command as argv items (no shell): each a token, or an 'only when' group {\"when\": \"<param>\", \"tokens\": [...]}. The first item is the program, a fixed token. {param} placeholders name input_schema properties; {{ and }} are literal braces. A boolean parameter is only a group's condition, never a placeholder.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/ArgvGroup"
+              }
+            ]
+          },
+          "title": "Argv Template",
+          "type": "array"
+        },
+        "timeout_seconds": {
+          "default": 60,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        },
+        "read_only": {
+          "default": false,
+          "title": "Read Only",
+          "type": "boolean"
+        },
+        "destructive": {
+          "default": false,
+          "title": "Destructive",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "argv_template"
+      ],
+      "title": "DefinitionTool",
+      "type": "object"
+    },
+    "EnvironmentFile": {
+      "additionalProperties": false,
+      "description": "A pinned build-time file: fetched over https when the image is built,\nchecked against its SHA-256 (a mismatch fails the build) and placed read-only at ``path``,\nor, with ``unpack``, extracted into the folder ``path`` by CollHive's own build code. Nothing\nfrom these files runs while the image is built. The rules are\n``backend.environments.build_files``'s, applied by the service.",
+      "properties": {
+        "url": {
+          "description": "An https:// address, public, with no credentials in it.",
+          "title": "Url",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The file's SHA-256: 64 lower-case hex characters.",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "path": {
+          "description": "Where it goes in the image: an absolute path under /opt/ or /usr/local/share/ (never /opt/collhive/). With unpack, the folder the archive is extracted into.",
+          "title": "Path",
+          "type": "string"
+        },
+        "unpack": {
+          "default": false,
+          "description": "Extract the archive (.zip, .tar, .tar.gz, .tgz, .tar.xz, .txz or .tar.bz2, by the address's suffix) into the folder path.",
+          "title": "Unpack",
+          "type": "boolean"
+        },
+        "strip_components": {
+          "default": 0,
+          "description": "With unpack: drop this many leading folders from every member, 0 to 3, as tar --strip-components does (a member left with no name is skipped).",
+          "title": "Strip Components",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "url",
+        "sha256",
+        "path"
+      ],
+      "title": "EnvironmentFile",
+      "type": "object"
+    },
+    "EnvironmentGpu": {
+      "description": "``execution_environments.gpu`` (migration 0188), and the runner request's\n``gpu``: ``none`` (the default), ``any`` (whichever GPU is free) or one vendor.",
+      "enum": [
+        "none",
+        "any",
+        "nvidia",
+        "amd",
+        "intel"
+      ],
+      "title": "EnvironmentGpu",
+      "type": "string"
+    },
+    "ServiceDefinition": {
+      "additionalProperties": false,
+      "description": "A service: what its create takes, minus the display name, ``enabled``, the\nOAuth client id and secret. The code is the ``entry`` file beside the\ndefinition, never a field.",
+      "properties": {
+        "id": {
+          "description": "The definition's own id (a slug): an external reference, never a name.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "description": "The suggested display name; the admin may change it on import.",
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 2000,
+          "title": "Description",
+          "type": "string"
+        },
+        "version": {
+          "description": "Semantic version, e.g. 1.2.0.",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$",
+          "title": "Version",
+          "type": "string"
+        },
+        "requires": {
+          "$ref": "#/$defs/DefinitionRequires"
+        },
+        "kind": {
+          "const": "service",
+          "title": "Kind",
+          "type": "string"
+        },
+        "runtime": {
+          "enum": [
+            "python",
+            "node",
+            "stdio_mcp"
+          ],
+          "title": "Runtime",
+          "type": "string"
+        },
+        "entry": {
+          "description": "The entry file's name: a file at the root of the archive.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "title": "Entry",
+          "type": "string"
+        },
+        "base_image": {
+          "default": "debian:trixie-slim",
+          "title": "Base Image",
+          "type": "string"
+        },
+        "packages": {
+          "default": [],
+          "description": "Debian packages.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Packages",
+          "type": "array"
+        },
+        "pip_packages": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Pip Packages",
+          "type": "array"
+        },
+        "npm_packages": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Npm Packages",
+          "type": "array"
+        },
+        "allow_install_scripts": {
+          "default": false,
+          "title": "Allow Install Scripts",
+          "type": "boolean"
+        },
+        "network_allowlist": {
+          "default": [],
+          "description": "Where the service may connect (network_access 'allowlist'). Empty otherwise.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Network Allowlist",
+          "type": "array"
+        },
+        "network_access": {
+          "anyOf": [
+            {
+              "enum": [
+                "none",
+                "allowlist",
+                "public_web"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "'none', 'allowlist' (network_allowlist) or 'public_web' (any public website on ports 80 and 443; the service then has auth none and declares no secrets). Absent: 'allowlist' when network_allowlist has entries, else 'none'.",
+          "title": "Network Access"
+        },
+        "auth_type": {
+          "default": "none",
+          "enum": [
+            "none",
+            "static_api_key",
+            "oauth"
+          ],
+          "title": "Auth Type",
+          "type": "string"
+        },
+        "credential_scope": {
+          "default": "per_user",
+          "enum": [
+            "shared",
+            "per_user"
+          ],
+          "title": "Credential Scope",
+          "type": "string"
+        },
+        "credential_scheme": {
+          "default": "bearer",
+          "enum": [
+            "bearer",
+            "basic",
+            "header"
+          ],
+          "title": "Credential Scheme",
+          "type": "string"
+        },
+        "credential_header": {
+          "default": "Authorization",
+          "title": "Credential Header",
+          "type": "string"
+        },
+        "oauth_authorize_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Oauth Authorize Url"
+        },
+        "oauth_token_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Oauth Token Url"
+        },
+        "oauth_scopes": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Oauth Scopes"
+        },
+        "call_timeout_seconds": {
+          "default": 60,
+          "title": "Call Timeout Seconds",
+          "type": "integer"
+        },
+        "max_concurrent_calls": {
+          "default": 5,
+          "title": "Max Concurrent Calls",
+          "type": "integer"
+        },
+        "memory_mib": {
+          "default": 2048,
+          "title": "Memory Mib",
+          "type": "integer"
+        },
+        "call_nproc": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The threads (and processes) one call may hold, 64 to 512. Absent: 64. A headless browser needs about 130 per call.",
+          "title": "Call Nproc"
+        },
+        "cpus": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The CPUs the service's container asks for. Absent: the runner's default. Importing onto a runner whose maximum is lower is refused.",
+          "title": "Cpus"
+        },
+        "idle_timeout_seconds": {
+          "default": 900,
+          "title": "Idle Timeout Seconds",
+          "type": "integer"
+        },
+        "max_lifetime_seconds": {
+          "default": 7200,
+          "title": "Max Lifetime Seconds",
+          "type": "integer"
+        },
+        "lifecycle": {
+          "anyOf": [
+            {
+              "enum": [
+                "per_call",
+                "per_user"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lifecycle"
+        },
+        "session_idle_seconds": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Idle Seconds"
+        },
+        "session_max_lifetime_seconds": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Max Lifetime Seconds"
+        },
+        "max_warm_sessions": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Warm Sessions"
+        },
+        "secrets": {
+          "default": [],
+          "description": "The names of the secrets the code reads. Never their values.",
+          "items": {
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Secrets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "requires",
+        "kind",
+        "runtime",
+        "entry"
+      ],
+      "title": "ServiceDefinition",
+      "type": "object"
+    },
+    "WorkspaceDefinition": {
+      "additionalProperties": false,
+      "description": "An execution environment: what its create takes, minus the display name and\n``enabled``.",
+      "properties": {
+        "id": {
+          "description": "The definition's own id (a slug): an external reference, never a name.",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "description": "The suggested display name; the admin may change it on import.",
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 2000,
+          "title": "Description",
+          "type": "string"
+        },
+        "version": {
+          "description": "Semantic version, e.g. 1.2.0.",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$",
+          "title": "Version",
+          "type": "string"
+        },
+        "requires": {
+          "$ref": "#/$defs/DefinitionRequires"
+        },
+        "kind": {
+          "const": "workspace",
+          "title": "Kind",
+          "type": "string"
+        },
+        "base_image": {
+          "default": "debian:trixie-slim",
+          "title": "Base Image",
+          "type": "string"
+        },
+        "packages": {
+          "default": [],
+          "description": "Debian packages.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Packages",
+          "type": "array"
+        },
+        "python_enabled": {
+          "default": false,
+          "title": "Python Enabled",
+          "type": "boolean"
+        },
+        "node_enabled": {
+          "default": false,
+          "title": "Node Enabled",
+          "type": "boolean"
+        },
+        "pip_packages": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Pip Packages",
+          "type": "array"
+        },
+        "npm_packages": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Npm Packages",
+          "type": "array"
+        },
+        "allow_install_scripts": {
+          "default": false,
+          "title": "Allow Install Scripts",
+          "type": "boolean"
+        },
+        "files": {
+          "default": [],
+          "description": "Files fetched when the image is built: each an https:// url pinned by its sha256, placed read-only at path, or unpacked into the folder path with unpack (.zip, .tar, .tar.gz, .tgz, .tar.xz, .txz, .tar.bz2). Nothing from them runs at build time. Absent: none.",
+          "items": {
+            "$ref": "#/$defs/EnvironmentFile"
+          },
+          "maxItems": 32,
+          "title": "Files",
+          "type": "array"
+        },
+        "internet_access": {
+          "default": false,
+          "title": "Internet Access",
+          "type": "boolean"
+        },
+        "exec_tool_enabled": {
+          "default": false,
+          "title": "Exec Tool Enabled",
+          "type": "boolean"
+        },
+        "idle_timeout_seconds": {
+          "default": 900,
+          "title": "Idle Timeout Seconds",
+          "type": "integer"
+        },
+        "max_lifetime_seconds": {
+          "default": 7200,
+          "title": "Max Lifetime Seconds",
+          "type": "integer"
+        },
+        "max_instances": {
+          "default": 3,
+          "title": "Max Instances",
+          "type": "integer"
+        },
+        "helper_max_count": {
+          "default": 20,
+          "title": "Helper Max Count",
+          "type": "integer"
+        },
+        "helper_max_bytes": {
+          "default": 65536,
+          "title": "Helper Max Bytes",
+          "type": "integer"
+        },
+        "cpus": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The CPUs one sandbox asks for. Absent: the runner's default. Importing onto a runner whose maximum is lower is refused.",
+          "title": "Cpus"
+        },
+        "memory_mib": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The memory one sandbox asks for, in MiB. Absent: the runner's default.",
+          "title": "Memory Mib"
+        },
+        "work_mib": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The /work space one sandbox asks for, in MiB (memory-backed: it and /tmp leave at least 768 MiB of the memory). Absent: the runner's default.",
+          "title": "Work Mib"
+        },
+        "gpu": {
+          "$ref": "#/$defs/EnvironmentGpu",
+          "default": "none",
+          "description": "The GPU one sandbox asks for: none (the default), any (whichever is free), nvidia, amd or intel. Runs only on a runner dedicated to GPU sandboxes that reports a matching GPU; importing onto any other is refused. One GPU per session."
+        },
+        "tools": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/DefinitionTool"
+          },
+          "title": "Tools",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "requires",
+        "kind"
+      ],
+      "title": "WorkspaceDefinition",
+      "type": "object"
+    }
+  },
+  "discriminator": {
+    "mapping": {
+      "service": "#/$defs/ServiceDefinition",
+      "workspace": "#/$defs/WorkspaceDefinition"
+    },
+    "propertyName": "kind"
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/WorkspaceDefinition"
+    },
+    {
+      "$ref": "#/$defs/ServiceDefinition"
+    }
+  ]
+}

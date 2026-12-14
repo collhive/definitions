@@ -1,0 +1,201 @@
+{
+  "categories": [
+    {
+      "id": "files",
+      "label": "Files & storage"
+    },
+    {
+      "id": "web",
+      "label": "Web"
+    },
+    {
+      "id": "media",
+      "label": "Media & graphics"
+    }
+  ],
+  "definitions": [
+    {
+      "categories": [
+        "web"
+      ],
+      "id": "fetch-page",
+      "kind": "service",
+      "name": "Web page reader (text browser)",
+      "summary": "Fetches a public web page and returns its text, rendered by the w3m text browser. It reaches any public website on ports 80 and 443, sends only the page address, and holds no credentials.",
+      "versions": [
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "dca5716bf4e50dac3e15b23d959b28c9839797e822fae5f58098039816b83ee3",
+              "size": 486
+            },
+            {
+              "path": "README.md",
+              "sha256": "a178823a4a85c8679a6747fc4d5b91e3fd1453b62271a16d1ebf03355172da17",
+              "size": 1885
+            },
+            {
+              "path": "service.py",
+              "sha256": "21e5fb41367f89bced784588d19f48d5ce2b15c5139c1c34b2a6f42a70092bf1",
+              "size": 4233
+            }
+          ],
+          "path": "services/fetch-page/1.0.0",
+          "requires": {
+            "context_api": 1,
+            "definition_schema": 1
+          },
+          "version": "1.0.0"
+        }
+      ]
+    },
+    {
+      "categories": [
+        "web"
+      ],
+      "id": "fetch-page-js",
+      "kind": "service",
+      "name": "Web page reader (with JavaScript)",
+      "summary": "Fetches a public web page in headless Chromium, runs its JavaScript and returns the text the page shows. It is slower than the text-browser reader (about 6 seconds a page) and needs a larger sandbox. It reaches any public website on ports 80 and 443, sends only the page address, and holds no credentials.",
+      "versions": [
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "2eb6411e81a6a136232031b04e580d3974e1185346734405ab99feedf97fc6ad",
+              "size": 692
+            },
+            {
+              "path": "README.md",
+              "sha256": "ba5d5624dbf6bc1af68ae5a6c31e9a877503d33de0b3be32af4c1bd9b2832ad0",
+              "size": 4708
+            },
+            {
+              "path": "service.py",
+              "sha256": "5926a992f2e5e9349cec446a417107c4fe9663b8547d169015266c6a06a0e724",
+              "size": 11467
+            }
+          ],
+          "path": "services/fetch-page-js/1.0.0",
+          "requires": {
+            "context_api": 1,
+            "definition_schema": 1
+          },
+          "version": "1.0.0"
+        },
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "90c6a7df6980ade04d61fa6344dfdbe1df234c2bb5295c4bb19b95faaf451560",
+              "size": 692
+            },
+            {
+              "path": "README.md",
+              "sha256": "ba5d5624dbf6bc1af68ae5a6c31e9a877503d33de0b3be32af4c1bd9b2832ad0",
+              "size": 4708
+            },
+            {
+              "path": "service.py",
+              "sha256": "01ce28ac2ebd2a4be87d064930d07f0ad1b9ab9569267a60d581bb2f0b8fa845",
+              "size": 12359
+            }
+          ],
+          "path": "services/fetch-page-js/1.0.1",
+          "requires": {
+            "context_api": 1,
+            "definition_schema": 1
+          },
+          "version": "1.0.1"
+        }
+      ]
+    },
+    {
+      "categories": [
+        "files"
+      ],
+      "id": "smb-share",
+      "kind": "service",
+      "name": "Windows file shares (SMB)",
+      "summary": "Lists folders and reads text files on a Windows file server as the employee who asks, signing in with their own username and password.",
+      "versions": [
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "0d439a3b6576cbbf1fff571ff94d1af93144b29f76ba4c43d9e56c259cc0a92e",
+              "size": 509
+            },
+            {
+              "path": "README.md",
+              "sha256": "130fab43715c3a2a1692099e531704b02c063a43d6a989682c56032d9e851e1a",
+              "size": 3014
+            },
+            {
+              "path": "service.py",
+              "sha256": "39c54761e94fe4f0f668ad6a57bf004a8dd895f305bfd3c97b0402745bf8afd7",
+              "size": 6218
+            }
+          ],
+          "path": "services/smb-share/1.0.0",
+          "requires": {
+            "context_api": 1,
+            "definition_schema": 1
+          },
+          "version": "1.0.0"
+        }
+      ]
+    },
+    {
+      "categories": [
+        "media"
+      ],
+      "id": "blender",
+      "kind": "workspace",
+      "name": "Blender rendering workspace",
+      "summary": "Blender 5.2.3 LTS (the official blender.org release) running headless, with USD and Alembic import and export, glTF, FBX, OBJ, STL and PLY, and nine extensions from extensions.blender.org (LoopTools, Bool Tool, Extra Mesh Objects, Extra Curve Objects, Tissue, Sun Position, Archimesh, Cell Fracture, Add Camera Rigs) already installed. Python with numpy, pillow, scipy and trimesh. A session keeps /work between calls, so a scene can be built, rendered and refined across turns. Cycles renders on one CPU (with optional denoising), so keep scenes and samples small. No internet, no GPU.",
+      "versions": [
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "1b82934a076130b713d0d72d357ead0429bd3bbf936b2a263798f5fdade7c2a9",
+              "size": 11035
+            },
+            {
+              "path": "README.md",
+              "sha256": "93171e60f2da795c76a68147fa9eb02c55e109c760f8142aadd44012a36dccba",
+              "size": 2661
+            }
+          ],
+          "path": "workspaces/blender/1.0.0",
+          "requires": {
+            "definition_schema": 1
+          },
+          "version": "1.0.0"
+        },
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "d89cf3c80ce85b5ac49e54ef681da0443d4ff823808b5c2e689bc78609eb168e",
+              "size": 16820
+            },
+            {
+              "path": "README.md",
+              "sha256": "b440cd859d5d90a16efc08a2bab85cbd1b194d8b449c6e7f94e101cf20b167b8",
+              "size": 6044
+            }
+          ],
+          "path": "workspaces/blender/1.1.0",
+          "requires": {
+            "definition_schema": 1
+          },
+          "version": "1.1.0"
+        }
+      ]
+    }
+  ],
+  "index_schema": 1
+}
