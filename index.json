@@ -169,13 +169,13 @@
             },
             {
               "path": "README.md",
-              "sha256": "4519383259ed85311de5d49e62ec22194d85d12b2eabf0250b487e17666adf5f",
-              "size": 3991
+              "sha256": "6e639c78affeaa1f487393af84b34d8922afe4d7ebde6fbb0fd3dd9d71083595",
+              "size": 4495
             },
             {
               "path": "service.py",
-              "sha256": "085902e4618552e45b55547ce4d1c0d3b567cf08a75597256a7dff2b09982bdb",
-              "size": 28628
+              "sha256": "f56e93e3e354984adff0d708ab65862ca0a4cc8f260a8b4916f3f0e9623974a4",
+              "size": 32700
             }
           ],
           "path": "services/store/1.0.0",

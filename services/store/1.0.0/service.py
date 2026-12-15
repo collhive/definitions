@@ -62,7 +62,7 @@ _NOT_ENABLED_MESSAGE = (
     "Ask an administrator to turn on the service's storage."
 )
 
-_OPERATORS = {"=": "=", "!=": "IS NOT", "<": "<", "<=": "<=", ">": ">", ">=": ">="}
+_OPERATORS = {"=": "=", "!=": "=", "<": "<", "<=": "<=", ">": ">", ">=": ">="}
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)",
@@ -113,21 +113,58 @@ def _user_dir(user_id) -> pathlib.Path:
     return _data_dir() / "users" / _check_user_id(user_id)
 
 
+def _sqlite_code(exc: BaseException) -> str:
+    name = getattr(exc, "sqlite_errorname", "") or ""
+    if name:
+        return name
+    text = str(exc).lower()  # Python before 3.11 has no error name
+    if "disk is full" in text:
+        return "SQLITE_FULL"
+    if "readonly database" in text:
+        return "SQLITE_READONLY"
+    return ""
+
+
 def _is_full_error(exc: BaseException) -> bool:
+    """True when the store is out of room: the folder is locked read-only (CollHive says so in the
+    environment), the disk or quota is full. A plain permission problem is NOT fullness."""
     if isinstance(exc, OSError):
         return exc.errno in (errno.EROFS, errno.ENOSPC, errno.EDQUOT)
-    text = str(exc).lower()
-    return any(s in text for s in ("readonly", "read-only", "disk is full", "no space"))
+    code = _sqlite_code(exc)
+    if code == "SQLITE_FULL":
+        return True
+    return code.startswith("SQLITE_READONLY") and os.environ.get(READONLY_ENV) == "1"
+
+
+def _is_unwritable_error(exc: BaseException) -> bool:
+    return _sqlite_code(exc).startswith("SQLITE_READONLY") and os.environ.get(READONLY_ENV) != "1"
+
+
+def _schema_version(con: sqlite3.Connection) -> int:
+    try:
+        row = con.execute("SELECT MAX(version) FROM schema_version").fetchone()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc).lower():
+            return 0
+        raise
+    return row[0] if row and row[0] is not None else 0
+
+
+def _check_version(current: int) -> None:
+    if current > SCHEMA_VERSION:
+        raise ToolError("The store's database was written by a newer version of this service.")
 
 
 def _migrate(con: sqlite3.Connection) -> None:
+    """Create or upgrade the schema. A file that is already current is checked without a write lock."""
+    current = _schema_version(con)
+    _check_version(current)
+    if current >= SCHEMA_VERSION:
+        return
     con.execute("BEGIN IMMEDIATE")
     try:
-        con.execute(_SCHEMA[0])
-        row = con.execute("SELECT MAX(version) FROM schema_version").fetchone()
-        current = row[0] if row and row[0] is not None else 0
-        if current > SCHEMA_VERSION:
-            raise ToolError("The store's database was written by a newer version of this service.")
+        current = _schema_version(con)  # another call may have done it meanwhile
+        _check_version(current)
         if current < 1:
             for statement in _SCHEMA:
                 con.execute(statement)
@@ -139,8 +176,26 @@ def _migrate(con: sqlite3.Connection) -> None:
         raise
 
 
-def _connect_writable(path: pathlib.Path) -> sqlite3.Connection:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _empty_store() -> sqlite3.Connection:
+    """An in-memory store with no records, for an employee who has never saved anything."""
+    con = sqlite3.connect(":memory:", isolation_level=None)
+    for statement in _SCHEMA:
+        con.execute(statement)
+    return con
+
+
+def _connect_writable(path: pathlib.Path, create: bool = True) -> sqlite3.Connection:
+    if not path.exists():
+        if not create:
+            return _empty_store()  # a read creates nothing
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Create the file group read-write: the runtime's umask 007 would make SQLite create it 0640,
+        # and the employee's next call runs as another user of the same group. -wal and -shm copy the
+        # mode of the database file.
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o660))
+        except FileExistsError:
+            pass
     con = sqlite3.connect(path, timeout=BUSY_TIMEOUT_SECONDS, isolation_level=None)
     try:
         con.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_SECONDS * 1000}")
@@ -157,10 +212,7 @@ def _connect_readonly(path: pathlib.Path) -> sqlite3.Connection:
     """The folder is read-only: read the file without locking or creating anything. A file that
     does not exist (nothing was ever saved) reads as an empty store."""
     if not path.exists():
-        con = sqlite3.connect(":memory:", isolation_level=None)
-        for statement in _SCHEMA:
-            con.execute(statement)
-        return con
+        return _empty_store()
     # Committed data may still sit in the -wal file (a call killed before it checkpointed). SQLite
     # ignores the WAL of an immutable database, so immutable is used only when there is no WAL data;
     # otherwise the file is opened plain read-only so that SQLite reads the WAL as well.
@@ -192,7 +244,7 @@ def _db(context, write: bool = False):
         raise ToolError(_FULL_MESSAGE)
     path = _user_dir(context.user.id) / "store.db"
     try:
-        con = _connect_readonly(path) if readonly else _connect_writable(path)
+        con = _connect_readonly(path) if readonly else _connect_writable(path, create=write)
     except (sqlite3.OperationalError, OSError) as exc:
         if isinstance(exc, FileNotFoundError):
             raise ToolError(_NOT_ENABLED_MESSAGE) from exc
@@ -208,6 +260,11 @@ def _db(context, write: bool = False):
 def _translate(exc: BaseException) -> BaseException:
     if _is_full_error(exc):
         return ToolError(_FULL_MESSAGE)
+    if _is_unwritable_error(exc):
+        return ToolError(
+            "The store's file cannot be written by this call; this is a fault in the service's "
+            "data folder, report it to an administrator."
+        )
     if isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower():
         return ToolError("The store is busy with another call. Try again in a moment.")
     return exc
@@ -335,11 +392,11 @@ def _timestamp(text: str) -> str:
         raw = raw[:-1] + "+00:00"
     try:
         moment = datetime.datetime.fromisoformat(raw)
-    except ValueError:
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=datetime.timezone.utc)
+        return moment.astimezone(datetime.timezone.utc).isoformat(timespec="microseconds")
+    except (ValueError, OverflowError):
         raise ToolError("updated_after must be a date or date-time such as '2026-03-01' or '2026-03-01T09:30:00Z'.") from None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=datetime.timezone.utc)
-    return moment.astimezone(datetime.timezone.utc).isoformat(timespec="microseconds")
 
 
 def _encode_cursor(updated_at: str, key: str) -> str:
@@ -354,6 +411,21 @@ def _decode_cursor(cursor: str) -> tuple[str, str]:
     except (ValueError, TypeError):
         pass
     raise ToolError("The cursor is not valid. Use the next_cursor of the previous page unchanged.")
+
+
+def _typed_test(operand, operator: str) -> tuple[str, list]:
+    """SQL (path placeholders first, then operand placeholders) of `field <operator> operand`, true
+    only for a value of the operand's JSON type: numbers compare with numbers, text with text."""
+    if operand is None:
+        return "(json_type(value, ?) IS NULL OR json_type(value, ?) = 'null')", []
+    if isinstance(operand, bool):
+        return f"json_type(value, ?) = '{'true' if operand else 'false'}'", []
+    if isinstance(operand, str):
+        return f"(json_type(value, ?) = 'text' AND json_extract(value, ?) {_OPERATORS[operator]} ?)", [operand]
+    return (
+        f"(json_type(value, ?) IN ('integer', 'real') AND json_extract(value, ?) {_OPERATORS[operator]} ?)",
+        [operand],
+    )
 
 
 def _where_clauses(where: dict) -> tuple[list[str], list]:
@@ -376,17 +448,25 @@ def _where_clauses(where: dict) -> tuple[list[str], list]:
                 raise ToolError(
                     f"Unknown operator {str(operator)[:20]!r} for {field!r}; use =, !=, <, <=, > or >=."
                 )
-            if isinstance(operand, bool):
-                operand = int(operand)
-            elif operand is not None and not isinstance(operand, (str, int, float)):
+            if operand is not None and not isinstance(operand, (str, int, float)):
                 raise ToolError(f"The value to compare {field!r} with must be text, a number, true, false or null.")
             if operand is None and operator not in ("=", "!="):
                 raise ToolError(f"null can only be used with = or != (field {field!r}).")
-            if operator == "=":
-                clauses.append("json_extract(value, ?) IS ?")
+            if isinstance(operand, bool) and operator not in ("=", "!="):
+                raise ToolError(f"true and false can only be used with = or != (field {field!r}).")
+            if isinstance(operand, int) and not isinstance(operand, bool) and abs(operand) >= 2**63:
+                raise ToolError(f"The number to compare {field!r} with is too large.")
+            if isinstance(operand, float) and operand != operand:
+                raise ToolError(f"The number to compare {field!r} with is not valid.")
+            positive, more = _typed_test(operand, "=" if operator == "!=" else operator)
+            path = "$." + field
+            if operator == "!=":
+                # not equal also holds when the field is missing or has another type
+                clauses.append(f"NOT COALESCE(({positive}), 0)")
             else:
-                clauses.append(f"json_extract(value, ?) {_OPERATORS[operator]} ?")
-            params += ["$." + field, operand]
+                clauses.append(positive)
+            params += [path] * positive.count("json_type(") + [path] * positive.count("json_extract(")
+            params += more
     return clauses, params
 
 
@@ -507,7 +587,7 @@ def store_list(
     tags: str | None = None,
     where: str | None = None,
     updated_after: str | None = None,
-    limit: int = DEFAULT_LIMIT,
+    limit: int | None = None,
     cursor: str | None = None,
 ):
     """List the records of one collection, most recently changed first, a page at a time. Narrow the list with a key prefix, tags (records must have all of them), field filters or a date. When the answer has next_cursor, pass it back as cursor to get the next page. To find something by its words use store_search instead.
@@ -516,7 +596,7 @@ def store_list(
         collection: Collection to list, for example "follow-ups".
         prefix: Only records whose key starts with this text.
         tags: Only records that have all these tags, as a comma separated list.
-        where: JSON object text filtering on fields of the value, for example {"status": "open", "amount": {">": 100}}. A plain value means equals; the operators are =, !=, <, <=, > and >=; a field may be a dotted path such as "address.city". A record without the field matches only != and null.
+        where: JSON object text filtering on fields of the value, for example {"status": "open", "amount": {">": 100}}. A plain value means equals; the operators are =, !=, <, <=, > and >=; a field may be a dotted path such as "address.city". Compare numbers with numbers and text with text: 150 does not match "150", and true does not match 1. A record without the field (or with another type) matches only != and null.
         updated_after: Only records changed after this date or date-time (ISO 8601, for example 2026-03-01).
         limit: How many records at most (default 20, maximum 100).
         cursor: The next_cursor of the previous page.
@@ -542,7 +622,7 @@ def store_list(
         at, after_key = _decode_cursor(cursor)
         clauses.append("(updated_at < ? OR (updated_at = ? AND key > ?))")
         params += [at, at, after_key]
-    size = _limit(limit)
+    size = _limit(limit, DEFAULT_LIMIT)
     sql = (
         "SELECT * FROM records WHERE " + " AND ".join(clauses)
         + " ORDER BY updated_at DESC, key ASC LIMIT ?"
@@ -552,6 +632,9 @@ def store_list(
         try:
             rows = con.execute(sql, params + [size + 1]).fetchall()
         except sqlite3.OperationalError as exc:
+            translated = _translate(exc)
+            if translated is not exc:
+                raise translated from None
             raise ToolError(f"The filter could not be applied ({exc}).") from None
     more = len(rows) > size
     records, used = [], 0
@@ -580,8 +663,8 @@ def store_collections(context):
 
 
 @tool(read_only=True)
-def store_search(context, text: str, collection: str | None = None, limit: int = 10):
-    """Find records by the words they contain (in the collection name, key, tags and value). Run it BEFORE answering a question about a customer, project or agreement the employee may have told you about earlier. Every word must match; the last word also matches as a prefix. Returns the collection, key and a short snippet of each hit, best match first; use store_get for the whole record.
+def store_search(context, text: str, collection: str | None = None, limit: int | None = None):
+    """Find records by the words they contain (in the collection name, key, tags and value, including the names of the value's fields: \"status\" finds records that have a status field). Run it BEFORE answering a question about a customer, project or agreement the employee may have told you about earlier. Every word must match; the last word also matches as a prefix. Returns the collection, key and a short snippet of each hit, best match first; use store_get for the whole record.
 
     Args:
         text: Words to look for, for example "acme renewal". Punctuation is ignored.
@@ -609,8 +692,9 @@ def store_search(context, text: str, collection: str | None = None, limit: int =
         try:
             rows = con.execute(sql, params).fetchall()
         except sqlite3.OperationalError as exc:
-            if _is_full_error(exc):
-                raise
+            translated = _translate(exc)
+            if translated is not exc:
+                raise translated from None
             raise ToolError("That search could not be run; try plain words.") from None
     return {"hits": [{"collection": c, "key": k, "snippet": s} for c, k, s in rows], "count": len(rows)}
 

@@ -250,6 +250,8 @@ def test_updated_after():
     assert len(svc.store_list(A, "c", updated_after="2000-01-01T00:00:00Z")["records"]) == 1
     with pytest.raises(ToolError, match="updated_after"):
         svc.store_list(A, "c", updated_after="yesterday-ish")
+    with pytest.raises(ToolError, match="updated_after"):
+        svc.store_list(A, "c", updated_after="0001-01-01T00:00:00+05:00")
 
 
 def _seed_where():
@@ -272,6 +274,27 @@ def test_where_equality_and_operators():
     assert keys(A, where='{"amount": {"=": 500}}') == ["d3"]
     assert keys(A, where='{"ok": true}') == ["d1"]
     assert keys(A, where='{"ok": null}') == ["d3"]  # a missing field is null
+
+
+def test_where_compares_numbers_with_numbers_and_text_with_text():
+    save(A, "t", "str", {"amount": "150", "ok": 1})
+    save(A, "t", "num", {"amount": 50, "ok": True})
+    save(A, "t", "obj", {"amount": {"eur": 1}, "ok": "true"})
+    def found(where):
+        return sorted(r["key"] for r in svc.store_list(A, "t", where=json.dumps(where))["records"])
+    assert found({"amount": {">": 1000}}) == []
+    assert found({"amount": {">": 10}}) == ["num"]
+    assert found({"amount": {">": "100"}}) == ["str"]
+    assert found({"amount": 150}) == []
+    assert found({"amount": "150"}) == ["str"]
+    assert found({"amount": 50}) == ["num"]
+    assert found({"ok": True}) == ["num"]
+    assert found({"ok": 1}) == ["str"]
+    assert found({"amount": {"!=": 50}}) == ["obj", "str"]
+    with pytest.raises(ToolError):
+        found({"ok": {">": True}})
+    with pytest.raises(ToolError):
+        found({"amount": 2**70})
 
 
 def test_where_dotted_paths():
@@ -404,19 +427,82 @@ def test_readonly_folder_blocks_writes_but_not_reads(monkeypatch):
     assert not (Path(svc._data_dir()) / "users" / "bob").exists()
 
 
-def test_operational_error_on_write_becomes_the_full_message(monkeypatch):
-    def broken(path):
-        raise sqlite3.OperationalError("attempt to write a readonly database")
+def _operational(message, name):
+    exc = sqlite3.OperationalError(message)
+    exc.sqlite_errorname = name
+    return exc
+
+
+def _break_connect(monkeypatch, exc):
+    def broken(path, create=True):
+        raise exc
 
     monkeypatch.setattr(svc, "_connect_writable", broken)
+
+
+def test_disk_full_becomes_the_full_message(monkeypatch):
+    _break_connect(monkeypatch, _operational("database or disk is full", "SQLITE_FULL"))
     with pytest.raises(ToolError, match="full or read-only"):
         svc.store_save(A, "c", "k", "1")
+
+
+def test_a_permission_problem_is_not_called_full(monkeypatch):
+    _break_connect(monkeypatch, _operational("attempt to write a readonly database", "SQLITE_READONLY"))
+    with pytest.raises(ToolError, match="cannot be written by this call.*administrator") as info:
+        svc.store_save(A, "c", "k", "1")
+    assert "full" not in str(info.value)
+
+
+def test_sqlite_readonly_counts_as_full_only_when_the_folder_is_locked(monkeypatch):
+    exc = _operational("attempt to write a readonly database", "SQLITE_READONLY")
+    assert isinstance(svc._translate(exc), ToolError) and "cannot be written" in str(svc._translate(exc))
+    monkeypatch.setenv("COLLHIVE_DATA_READONLY", "1")
+    assert "full or read-only" in str(svc._translate(exc))
+
+
+def test_disk_io_error_is_not_fullness():
+    assert not svc._is_full_error(_operational("disk I/O error", "SQLITE_IOERR"))
+
+
+def test_files_are_group_writable_under_umask_007(data_dir):
+    import os
+
+    old = os.umask(0o007)
+    try:
+        save(A, "c", "k", 1)
+        with svc._db(A):  # a connection is open: -wal and -shm exist
+            base = data_dir / "users" / "alice" / "store.db"
+            for suffix in ("", "-wal", "-shm"):
+                mode = os.stat(f"{base}{suffix}").st_mode
+                assert mode & 0o060 == 0o060, (suffix, oct(mode))
+    finally:
+        os.umask(old)
+
+
+def test_reads_create_nothing(data_dir):
+    assert svc.store_collections(B)["collections"] == []
+    assert svc.store_list(B, "c")["records"] == []
+    assert svc.store_search(B, "word")["hits"] == []
+    with pytest.raises(ToolError):
+        svc.store_get(B, "c", "k")
+    assert not (data_dir / "users").exists()
+
+
+def test_a_current_database_is_opened_without_a_write_lock(data_dir):
+    save(A, "c", "k", 1)
+    holder = sqlite3.connect(data_dir / "users" / "alice" / "store.db", isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")  # someone else holds the write lock
+    try:
+        assert svc.store_get(A, "c", "k")["value"] == 1  # a read is not blocked by it
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
 
 
 def test_oserror_erofs_becomes_the_full_message(monkeypatch):
     import errno
 
-    def broken(path):
+    def broken(path, create=True):
         raise OSError(errno.EROFS, "Read-only file system")
 
     monkeypatch.setattr(svc, "_connect_writable", broken)
@@ -454,17 +540,33 @@ def test_readonly_reads_see_records_still_in_the_wal(data_dir, tmp_path_factory,
         dest.chmod(0o755)
 
 
-def test_readonly_unreadable_wal_is_an_error_not_a_partial_answer(data_dir, monkeypatch):
-    save(A, "c", "k", 1)
-    db = data_dir / "users" / "alice" / "store.db"
-    Path(f"{db}-wal").write_bytes(b"not a wal")  # non-empty, cannot be read
+def test_readonly_wal_without_shm_in_a_locked_folder_is_an_error(data_dir, tmp_path_factory, monkeypatch):
+    import os
+    import shutil
+
+    save(A, "c", "old", 1)
+    src = data_dir / "users" / "alice" / "store.db"
+    holder = sqlite3.connect(src, isolation_level=None)
+    holder.execute("PRAGMA wal_autocheckpoint = 0")
+    holder.execute(
+        "INSERT INTO records (collection, key, value, tags, created_at, updated_at) "
+        "VALUES ('c', 'walonly', '1', '[]', '2026-01-01', '2026-01-01')"
+    )
+    assert os.path.getsize(f"{src}-wal") > 0
+    other = tmp_path_factory.mktemp("locked-noshm")
+    dest = other / "users" / "alice"
+    dest.mkdir(parents=True)
+    for suffix in ("", "-wal"):  # no -shm: SQLite cannot read the WAL without writing one
+        shutil.copy(f"{src}{suffix}", f"{dest / 'store.db'}{suffix}")
+    holder.close()
+    monkeypatch.setenv("COLLHIVE_DATA_DIR", str(other))
     monkeypatch.setenv("COLLHIVE_DATA_READONLY", "1")
+    dest.chmod(0o555)
     try:
-        out = svc.store_list(A, "c")
-    except ToolError as exc:
-        assert "cannot be read while it is full" in str(exc)
-    else:  # SQLite may also discard an invalid WAL; then the full state is in the main file
-        assert [r["key"] for r in out["records"]] == ["k"]
+        with pytest.raises(ToolError, match="cannot be read while it is full"):
+            svc.store_list(A, "c")
+    finally:
+        dest.chmod(0o755)
 
 
 # --- database setup ----------------------------------------------------------------------------------
@@ -500,8 +602,8 @@ def test_connections_are_closed(monkeypatch):
     opened = []
     real = svc._connect_writable
 
-    def spy(path):
-        con = real(path)
+    def spy(path, create=True):
+        con = real(path, create)
         opened.append(con)
         return con
 
