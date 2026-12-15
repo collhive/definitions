@@ -7,7 +7,7 @@ description: A small private notebook for the assistant. It saves, updates, find
 version: 1.0.0
 requires:
   definition_schema: 1
-  context_api: 1
+  context_api: 2
 runtime: python
 entry: service.py
 pip_packages: []

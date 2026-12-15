@@ -164,13 +164,13 @@
           "files": [
             {
               "path": "definition.yaml",
-              "sha256": "eb833f5778614dfcacf6edc41ac8103c34d8f72a2dad91378ab054e8a8a8f3ef",
+              "sha256": "d3eac3e3998b784b6db2bba8c5b06019a724635f4ad826db69e40ba4479eb000",
               "size": 576
             },
             {
               "path": "README.md",
-              "sha256": "6e639c78affeaa1f487393af84b34d8922afe4d7ebde6fbb0fd3dd9d71083595",
-              "size": 4495
+              "sha256": "5133336e278b4223e8f1617275b238e2f2d827982c70f59f4f536ff410ae1427",
+              "size": 4647
             },
             {
               "path": "service.py",
@@ -180,7 +180,7 @@
           ],
           "path": "services/store/1.0.0",
           "requires": {
-            "context_api": 1,
+            "context_api": 2,
             "definition_schema": 1
           },
           "version": "1.0.0"

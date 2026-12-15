@@ -6,6 +6,7 @@ A schemaless notebook for the assistant, on SQLite. It lets the assistant **reme
 - **Tools:** `store_save`, `store_update` (merge fields into an object), `store_get`, `store_list` (newest first, paged by a cursor; filter by key prefix, tags, `where` on fields of the value, `updated_after`), `store_collections`, `store_search` (full text, FTS5), `store_delete`, `store_delete_collection`.
 - **Parameters are text.** CollHive's Python runtime describes scalar parameters only, so `value`, `fields` and `where` are JSON given as text, and `tags` is a comma separated list. A `value` that is not JSON (a plain sentence) is stored as a string.
 - **Filters:** `where` is an object such as `{"status": "open", "amount": {">": 100}}`; plain values mean equals, the operators are `=`, `!=`, `<`, `<=`, `>`, `>=`, and a field may be a dotted path (`address.city`). Numbers compare with numbers and text with text (`150` does not match `"150"`). Field names are validated and, like the compared values, passed to SQLite as bound parameters.
+- **Needs a CollHive with service context API 2** (the persistent data folder and the `forget_user` hook); older versions list it as needing an update.
 - **No package, no network, no sign-in** (`auth_type: none`): the service uses only Python's standard library.
 
 ## What it is not
