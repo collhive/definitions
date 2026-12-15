@@ -11,6 +11,10 @@
     {
       "id": "media",
       "label": "Media & graphics"
+    },
+    {
+      "id": "memory",
+      "label": "Memory & notes"
     }
   ],
   "definitions": [
@@ -139,6 +143,42 @@
             }
           ],
           "path": "services/smb-share/1.0.0",
+          "requires": {
+            "context_api": 1,
+            "definition_schema": 1
+          },
+          "version": "1.0.0"
+        }
+      ]
+    },
+    {
+      "categories": [
+        "memory"
+      ],
+      "id": "store",
+      "kind": "service",
+      "name": "Store: remember information",
+      "summary": "A small private notebook for the assistant. It saves, updates, finds and deletes records (any JSON, grouped in collections such as customers or follow-ups) in a database file that belongs to the employee who asks, so the assistant can remember agreements and facts between conversations.",
+      "versions": [
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "eb833f5778614dfcacf6edc41ac8103c34d8f72a2dad91378ab054e8a8a8f3ef",
+              "size": 576
+            },
+            {
+              "path": "README.md",
+              "sha256": "4519383259ed85311de5d49e62ec22194d85d12b2eabf0250b487e17666adf5f",
+              "size": 3991
+            },
+            {
+              "path": "service.py",
+              "sha256": "74d5d41b6c09fa5ef5ceb1b237ca3b2f3d2e0030c4b41e48fc45b4ff805bd695",
+              "size": 27756
+            }
+          ],
+          "path": "services/store/1.0.0",
           "requires": {
             "context_api": 1,
             "definition_schema": 1

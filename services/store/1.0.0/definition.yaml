@@ -1,0 +1,19 @@
+kind: service
+id: store
+name: "Store: remember information"
+description: A small private notebook for the assistant. It saves, updates, finds and deletes records (any JSON,
+  grouped in collections such as customers or follow-ups) in a database file that belongs to the employee
+  who asks, so the assistant can remember agreements and facts between conversations.
+version: 1.0.0
+requires:
+  definition_schema: 1
+  context_api: 1
+runtime: python
+entry: service.py
+pip_packages: []
+npm_packages: []
+auth_type: none
+network_allowlist: []
+storage:
+  enabled: true
+  size_mb: 512
