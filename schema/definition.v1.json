@@ -168,6 +168,140 @@
       "title": "EnvironmentGpu",
       "type": "string"
     },
+    "ServiceDaemonDefinition": {
+      "additionalProperties": false,
+      "description": "One daemon: started with the service's container, as its own user, outside the calls'\npool. It is shared by every employee's calls.",
+      "properties": {
+        "name": {
+          "description": "Unique within the service.",
+          "pattern": "^[a-z][a-z0-9-]{0,31}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "command": {
+          "description": "The command to run, as an argv list.",
+          "items": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "title": "Command",
+          "type": "array"
+        },
+        "ready": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceDaemonReady"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Absent: the daemon counts as ready once started."
+        },
+        "restart": {
+          "default": "on_failure",
+          "enum": [
+            "on_failure",
+            "never"
+          ],
+          "title": "Restart",
+          "type": "string"
+        },
+        "memory_mib": {
+          "default": 256,
+          "description": "Added on top of the container's memory.",
+          "maximum": 8192,
+          "minimum": 16,
+          "title": "Memory Mib",
+          "type": "integer"
+        },
+        "max_processes": {
+          "default": 64,
+          "description": "Added on top of the container's process limit.",
+          "maximum": 1024,
+          "minimum": 1,
+          "title": "Max Processes",
+          "type": "integer"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Environment variables: plain values, never a secret.",
+          "title": "Env"
+        }
+      },
+      "required": [
+        "name",
+        "command"
+      ],
+      "title": "ServiceDaemonDefinition",
+      "type": "object"
+    },
+    "ServiceDaemonReady": {
+      "additionalProperties": false,
+      "description": "How the runner knows a daemon is up: a local port that accepts connections, or a command\nthat exits 0. Exactly one of the two.",
+      "properties": {
+        "port": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A port on 127.0.0.1 that must accept a connection.",
+          "title": "Port"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 1024,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 64,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A command (argv) that must exit 0.",
+          "title": "Command"
+        },
+        "timeout_seconds": {
+          "default": 60,
+          "description": "How long the first call waits for the daemon to be ready.",
+          "maximum": 600,
+          "minimum": 1,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        }
+      },
+      "title": "ServiceDaemonReady",
+      "type": "object"
+    },
     "ServiceDefinition": {
       "additionalProperties": false,
       "description": "A service: what its create takes, minus the display name, ``enabled``, the\nOAuth client id and secret. The code is the ``entry`` file beside the\ndefinition, never a field.",
@@ -470,6 +604,24 @@
           ],
           "default": null,
           "description": "An optional persistent data folder (enabled, size_mb) at the path in COLLHIVE_DATA_DIR. Absent: no folder; when a record is updated from a newer version, absent leaves the record's own setting."
+        },
+        "daemons": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ServiceDaemonDefinition"
+              },
+              "maxItems": 4,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Long-running processes (at most 4) started with the service's container and kept up between calls; the service's calls reach them on localhost. Each is shared by every employee. Needs requires.context_api 3. Absent: none; when a record is updated from a newer version, absent leaves the record's own setting.",
+          "title": "Daemons"
         },
         "secrets": {
           "default": [],
