@@ -273,6 +273,7 @@ def test_where_equality_and_operators():
     assert keys(A, where='{"status": {"!=": "open"}}') == ["d3"]
     assert keys(A, where='{"amount": {"=": 500}}') == ["d3"]
     assert keys(A, where='{"ok": true}') == ["d1"]
+    assert keys(A, where='{"missing_field": {"!=": 1}}') == ["d1", "d2", "d3"]
     assert keys(A, where='{"ok": null}') == ["d3"]  # a missing field is null
 
 
@@ -295,6 +296,10 @@ def test_where_compares_numbers_with_numbers_and_text_with_text():
         found({"ok": {">": True}})
     with pytest.raises(ToolError):
         found({"amount": 2**70})
+    found({"amount": 2**63 - 1})
+    found({"amount": -(2**63)})
+    with pytest.raises(ToolError):
+        found({"amount": 2**63})
 
 
 def test_where_dotted_paths():
@@ -637,6 +642,28 @@ def test_concurrent_writers_all_succeed():
     assert errors == []
     assert svc.store_collections(A)["collections"] == [{"collection": "c", "records": 60}]
     assert svc.store_search(A, "w3", limit=100)["count"] == 10
+
+
+def test_concurrent_first_calls_of_a_new_employee_all_succeed():
+    errors = []
+    barrier = threading.Barrier(8)
+
+    def worker(n):
+        try:
+            barrier.wait()
+            if n % 3 == 0:
+                svc.store_collections(A)
+            svc.store_save(A, "c", f"k{n}", json.dumps({"n": n}))
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert svc.store_collections(A)["collections"] == [{"collection": "c", "records": 8}]
 
 
 # --- forgetting an employee -----------------------------------------------------------------------------

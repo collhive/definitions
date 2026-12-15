@@ -22,6 +22,7 @@ import pathlib
 import re
 import shutil
 import sqlite3
+import time
 
 from collhive import ToolError, forget_user, tool
 
@@ -43,6 +44,7 @@ MAX_SEARCH_TERMS = 20
 MAX_SEARCH_CHARS = 500
 MAX_LIST_RESPONSE_BYTES = 128 * 1024  # a page is cut short (with a cursor) beyond this
 BUSY_TIMEOUT_SECONDS = 10
+WAL_SWITCH_SECONDS = 2
 
 DATA_DIR_ENV = "COLLHIVE_DATA_DIR"
 READONLY_ENV = "COLLHIVE_DATA_READONLY"
@@ -184,6 +186,26 @@ def _empty_store() -> sqlite3.Connection:
     return con
 
 
+def _ensure_wal(con: sqlite3.Connection) -> None:
+    """Switch to WAL mode if needed. The switch needs an exclusive lock and SQLite does not wait
+    out the busy timeout for it, so it is retried here for a short while (two first calls of a new
+    employee can race)."""
+    deadline = time.monotonic() + WAL_SWITCH_SECONDS
+    while True:
+        try:
+            if str(con.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal":
+                return
+            con.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
+                raise
+            if time.monotonic() >= deadline:
+                raise
+        else:
+            return
+        time.sleep(0.02)
+
+
 def _connect_writable(path: pathlib.Path, create: bool = True) -> sqlite3.Connection:
     if not path.exists():
         if not create:
@@ -199,7 +221,7 @@ def _connect_writable(path: pathlib.Path, create: bool = True) -> sqlite3.Connec
     con = sqlite3.connect(path, timeout=BUSY_TIMEOUT_SECONDS, isolation_level=None)
     try:
         con.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_SECONDS * 1000}")
-        con.execute("PRAGMA journal_mode = WAL")
+        _ensure_wal(con)
         con.execute("PRAGMA foreign_keys = ON")
         _migrate(con)
     except BaseException:
@@ -454,7 +476,7 @@ def _where_clauses(where: dict) -> tuple[list[str], list]:
                 raise ToolError(f"null can only be used with = or != (field {field!r}).")
             if isinstance(operand, bool) and operator not in ("=", "!="):
                 raise ToolError(f"true and false can only be used with = or != (field {field!r}).")
-            if isinstance(operand, int) and not isinstance(operand, bool) and abs(operand) >= 2**63:
+            if isinstance(operand, int) and not isinstance(operand, bool) and not -(2**63) <= operand < 2**63:
                 raise ToolError(f"The number to compare {field!r} with is too large.")
             if isinstance(operand, float) and operand != operand:
                 raise ToolError(f"The number to compare {field!r} with is not valid.")
