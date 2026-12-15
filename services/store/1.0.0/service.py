@@ -117,7 +117,7 @@ def _is_full_error(exc: BaseException) -> bool:
     if isinstance(exc, OSError):
         return exc.errno in (errno.EROFS, errno.ENOSPC, errno.EDQUOT)
     text = str(exc).lower()
-    return any(s in text for s in ("readonly", "read-only", "disk is full", "disk i/o", "no space"))
+    return any(s in text for s in ("readonly", "read-only", "disk is full", "no space"))
 
 
 def _migrate(con: sqlite3.Connection) -> None:
@@ -161,8 +161,26 @@ def _connect_readonly(path: pathlib.Path) -> sqlite3.Connection:
         for statement in _SCHEMA:
             con.execute(statement)
         return con
-    con = sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True, isolation_level=None)
-    con.execute("PRAGMA foreign_keys = ON")
+    # Committed data may still sit in the -wal file (a call killed before it checkpointed). SQLite
+    # ignores the WAL of an immutable database, so immutable is used only when there is no WAL data;
+    # otherwise the file is opened plain read-only so that SQLite reads the WAL as well.
+    wal = pathlib.Path(f"{path}-wal")
+    has_wal = wal.exists() and wal.stat().st_size > 0
+    flags = "mode=ro" if has_wal else "mode=ro&immutable=1"
+    con = None
+    try:
+        con = sqlite3.connect(f"{path.as_uri()}?{flags}", uri=True, isolation_level=None)
+        con.execute("PRAGMA foreign_keys = ON")
+        con.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+        if has_wal:
+            con.execute("SELECT COUNT(*) FROM records").fetchone()
+    except sqlite3.Error as exc:
+        if con is not None:
+            con.close()
+        raise ToolError(
+            "The store cannot be read while it is full. "
+            "Ask an administrator to raise the store's size or to delete data."
+        ) from exc
     return con
 
 

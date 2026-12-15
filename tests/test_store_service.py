@@ -424,6 +424,49 @@ def test_oserror_erofs_becomes_the_full_message(monkeypatch):
         svc.store_save(A, "c", "k", "1")
 
 
+def test_readonly_reads_see_records_still_in_the_wal(data_dir, tmp_path_factory, monkeypatch):
+    import os
+    import shutil
+
+    save(A, "c", "old", {"note": "checkpointed"})
+    src = data_dir / "users" / "alice" / "store.db"
+    holder = sqlite3.connect(src, isolation_level=None)  # a live connection keeps the WAL in place
+    holder.execute("PRAGMA wal_autocheckpoint = 0")
+    holder.execute(
+        "INSERT INTO records (collection, key, value, tags, created_at, updated_at) "
+        "VALUES ('c', 'walonly', '{\"note\": \"zebra\"}', '[]', '2026-01-01', '2026-01-01')"
+    )
+    assert os.path.getsize(f"{src}-wal") > 0
+    other = tmp_path_factory.mktemp("locked")
+    dest = other / "users" / "alice"
+    dest.mkdir(parents=True)
+    for suffix in ("", "-wal", "-shm"):  # what a stopped container leaves behind
+        shutil.copy(f"{src}{suffix}", f"{dest / 'store.db'}{suffix}")
+    holder.close()
+    monkeypatch.setenv("COLLHIVE_DATA_DIR", str(other))
+    monkeypatch.setenv("COLLHIVE_DATA_READONLY", "1")
+    dest.chmod(0o555)
+    try:
+        assert svc.store_get(A, "c", "walonly")["value"] == {"note": "zebra"}
+        assert {r["key"] for r in svc.store_list(A, "c")["records"]} == {"old", "walonly"}
+        assert svc.store_search(A, "zebra")["count"] == 1
+    finally:
+        dest.chmod(0o755)
+
+
+def test_readonly_unreadable_wal_is_an_error_not_a_partial_answer(data_dir, monkeypatch):
+    save(A, "c", "k", 1)
+    db = data_dir / "users" / "alice" / "store.db"
+    Path(f"{db}-wal").write_bytes(b"not a wal")  # non-empty, cannot be read
+    monkeypatch.setenv("COLLHIVE_DATA_READONLY", "1")
+    try:
+        out = svc.store_list(A, "c")
+    except ToolError as exc:
+        assert "cannot be read while it is full" in str(exc)
+    else:  # SQLite may also discard an invalid WAL; then the full state is in the main file
+        assert [r["key"] for r in out["records"]] == ["k"]
+
+
 # --- database setup ----------------------------------------------------------------------------------
 
 

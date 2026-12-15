@@ -174,8 +174,8 @@
             },
             {
               "path": "service.py",
-              "sha256": "74d5d41b6c09fa5ef5ceb1b237ca3b2f3d2e0030c4b41e48fc45b4ff805bd695",
-              "size": 27756
+              "sha256": "085902e4618552e45b55547ce4d1c0d3b567cf08a75597256a7dff2b09982bdb",
+              "size": 28628
             }
           ],
           "path": "services/store/1.0.0",
