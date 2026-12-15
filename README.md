@@ -48,6 +48,7 @@ from an internal web server and add that URL as a source.
 - A version is a folder named by a semantic version (`1.0.0`).
 - **A released version is immutable.** Never edit the files of a version folder once it is merged: a
   change is a new version folder. `id` and `version` inside `definition.yaml` must match the folders.
+- A definition that uses a newer CollHive feature (for example `storage`) declares the context API that introduced it in `requires.context_api` (2 for `storage` and the `forget_user` hook), so older CollHives list it as needing an update.
 - `index.json` pins each version by its path and the sha256 and size of every file.
 
 ## Contributing

@@ -459,6 +459,18 @@
           "default": null,
           "title": "Max Warm Sessions"
         },
+        "storage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceStorageDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "An optional persistent data folder (enabled, size_mb) at the path in COLLHIVE_DATA_DIR. Absent: no folder; when a record is updated from a newer version, absent leaves the record's own setting."
+        },
         "secrets": {
           "default": [],
           "description": "The names of the secrets the code reads. Never their values.",
@@ -481,6 +493,27 @@
         "entry"
       ],
       "title": "ServiceDefinition",
+      "type": "object"
+    },
+    "ServiceStorageDefinition": {
+      "additionalProperties": false,
+      "description": "A service's optional persistent data folder. Absent from a definition means no folder\n(what every earlier definition meant). The folder is one per service, shared by every\nemployee's calls and every published version; it is kept when the container is removed,\nidle, restarted or replaced, and removed only with the service. The service's code finds\nit at the path in the ``COLLHIVE_DATA_DIR`` environment variable.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "size_mb": {
+          "default": 512,
+          "description": "The most the folder may hold (MB). CollHive measures it and locks writes above it.",
+          "maximum": 10240,
+          "minimum": 16,
+          "title": "Size Mb",
+          "type": "integer"
+        }
+      },
+      "title": "ServiceStorageDefinition",
       "type": "object"
     },
     "WorkspaceDefinition": {

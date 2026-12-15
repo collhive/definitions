@@ -7,9 +7,12 @@ categories:
     label: Web
   - id: media
     label: Media & graphics
+  - id: memory
+    label: Memory & notes
 
 definitions:
   service/smb-share: [files]
   service/fetch-page: [web]
   service/fetch-page-js: [web]
+  service/store: [memory]
   workspace/blender: [media]
