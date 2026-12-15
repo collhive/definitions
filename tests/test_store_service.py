@@ -644,26 +644,46 @@ def test_concurrent_writers_all_succeed():
     assert svc.store_search(A, "w3", limit=100)["count"] == 10
 
 
+def _first_call_worker(barrier, results, user_id, n):
+    try:
+        barrier.wait()
+        who = ctx(user_id)
+        if n % 3 == 0:
+            svc.store_collections(who)
+        svc.store_save(who, "c", f"k{n}", json.dumps({"n": n}))
+        results.put("ok")
+    except BaseException as exc:  # noqa: BLE001
+        results.put(f"{type(exc).__name__}: {exc}")
+
+
 def test_concurrent_first_calls_of_a_new_employee_all_succeed():
-    errors = []
-    barrier = threading.Barrier(8)
+    """Separate processes (as CollHive's calls are), released together on a brand-new employee: the
+    first-use race is on the file's journal mode switch, which threads of one process do not hit."""
+    import multiprocessing
+    import os
 
-    def worker(n):
-        try:
-            barrier.wait()
-            if n % 3 == 0:
-                svc.store_collections(A)
-            svc.store_save(A, "c", f"k{n}", json.dumps({"n": n}))
-        except BaseException as exc:  # noqa: BLE001
-            errors.append(exc)
-
-    threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert errors == []
-    assert svc.store_collections(A)["collections"] == [{"collection": "c", "records": 8}]
+    mp = multiprocessing.get_context("fork")
+    workers = 12
+    old = os.umask(0o007)
+    try:
+        for round_number in range(40):
+            user_id = f"newbie{round_number}"
+            barrier, results = mp.Barrier(workers), mp.Queue()
+            procs = [
+                mp.Process(target=_first_call_worker, args=(barrier, results, user_id, n))
+                for n in range(workers)
+            ]
+            for proc in procs:
+                proc.start()
+            outcomes = [results.get(timeout=60) for _ in procs]
+            for proc in procs:
+                proc.join()
+            assert outcomes == ["ok"] * workers, outcomes
+            assert svc.store_collections(ctx(user_id))["collections"] == [
+                {"collection": "c", "records": workers}
+            ]
+    finally:
+        os.umask(old)
 
 
 # --- forgetting an employee -----------------------------------------------------------------------------
