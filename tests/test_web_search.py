@@ -529,10 +529,35 @@ def test_secret_key_is_fresh_each_start(tmp_path, monkeypatch):
     assert all(len(k) >= 32 and k != "ultrasecretkey" for k in keys)
 
 
-def test_settings_can_carry_proxies_later(tmp_path, monkeypatch):
-    # the launcher passes whatever the env settings hold on, so an outgoing proxy is a settings change only
-    launched = _launch(tmp_path, monkeypatch, settings_edit=lambda s: {**s, "outgoing": {**s["outgoing"], "proxies": {"all://": ["http://127.0.0.1:3128"]}}})
-    assert launched.settings["outgoing"]["proxies"] == {"all://": ["http://127.0.0.1:3128"]}
+def test_no_proxy_in_the_environment_means_no_proxy_setting(tmp_path, monkeypatch):
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    assert "proxies" not in _launch(tmp_path, monkeypatch).settings["outgoing"]
+
+
+@pytest.mark.parametrize("name", ["HTTPS_PROXY", "https_proxy"])
+def test_engine_requests_go_through_the_egress_proxy(tmp_path, monkeypatch, name):
+    # CollHive gives the daemon HTTPS_PROXY; every engine request then goes to it by hostname (CONNECT host:443)
+    for other in ("HTTPS_PROXY", "https_proxy"):
+        monkeypatch.delenv(other, raising=False)
+    monkeypatch.setenv(name, "http://10.1.2.3:3128")
+    settings = _launch(tmp_path, monkeypatch).settings
+    assert settings["outgoing"]["proxies"] == {"all://": ["http://10.1.2.3:3128"]}
+    assert settings["outgoing"]["request_timeout"] == 5.0  # the rest of outgoing is kept
+
+
+def test_the_tool_never_uses_the_proxy_for_the_local_server(fake, monkeypatch):
+    # http.client ignores HTTP(S)_PROXY; the local call must reach 127.0.0.1 even if the proxy is unreachable
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    monkeypatch.setenv("NO_PROXY", "")
+    assert svc.web_search(None, "python")["results"]
+    assert len(fake.requests) == 2  # /config and /search, both seen by the local server
+
+
+def test_service_code_has_no_proxy_aware_client():
+    imports = [line for line in (VERSION / "service.py").read_text(encoding="utf-8").splitlines() if line.startswith(("import ", "from "))]
+    assert not [line for line in imports if any(word in line for word in ("urllib.request", "requests", "httpx", "aiohttp"))]
 
 
 def test_engine_allowlist_matches_the_documented_default(tmp_path, monkeypatch):

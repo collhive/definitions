@@ -250,13 +250,13 @@
           "files": [
             {
               "path": "definition.yaml",
-              "sha256": "4ab218ecfc9b1bf41d15af61449dd0cd698fc91d6c05cce9b23de86a8ce83def",
-              "size": 4706
+              "sha256": "533ab882cad9917af63e93bd049a3caf5d7d00efd3192004b8e92e5495fb1f49",
+              "size": 5055
             },
             {
               "path": "README.md",
-              "sha256": "466ab8a5ca4dd028a60c985cf6893991691fd260d41c2b39fc15056f1cc4339a",
-              "size": 7969
+              "sha256": "0c8e602fa6b7e65bdf7dca1b47a66210ef2ba49f02e99bd6a142bd6c33383c8d",
+              "size": 8646
             },
             {
               "path": "service.py",

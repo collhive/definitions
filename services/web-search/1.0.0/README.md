@@ -50,6 +50,12 @@ were Wikipedia, arXiv, Stack Overflow, Brave news and Hacker News.
   category), from the CollHive server, through the egress proxy and its allowlist. The engines see the
   server's address, not the employee's, but they see the text of the query: tell employees not to put
   confidential text in a search.
+- **How the requests leave.** CollHive gives the daemon `HTTPS_PROXY` (the egress proxy), and the launcher then
+  sets SearXNG's `outgoing.proxies` to it, so every engine request is a `CONNECT <engine host>:443` to the proxy.
+  The proxy resolves the engine's name and applies the service's network policy (`public_web`: any public
+  website on ports 80 and 443); SearXNG's HTTP client (curl_cffi) resolves no names itself, which would not
+  work inside the sandbox. An engine the proxy refuses or cannot reach shows up in `unresponsive_engines`. Without `HTTPS_PROXY` nothing
+  is set and SearXNG connects directly. The tool's own call to `127.0.0.1:8888` never uses a proxy.
 - Nothing about the employee is sent: the service runs with no sign-in and passes no user information to SearXNG.
 - SearXNG keeps no search history or user database here, but it does keep small caches in the daemon's private
   temporary folder (for example SQLite files; DuckDuckGo's holds keyed hashes of queries for about an hour). They

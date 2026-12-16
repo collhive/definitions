@@ -65,7 +65,8 @@ daemons:
   # writes SearXNG's settings (WEB_SEARCH_SETTINGS plus a fresh secret_key) into the daemon's private TMPDIR and runs
   # SearXNG's own server in this process, on 127.0.0.1:8888 only. It stands in for searx.version_frozen (the image has
   # no git), uses 1 MiB thread stacks (the memory limit counts them) and cuts the query out of logged URLs.
-  # To send SearXNG's own requests through a proxy later, add "outgoing": {"proxies": ...} to WEB_SEARCH_SETTINGS.
+  # When CollHive gives the daemon HTTPS_PROXY, every request SearXNG makes goes through it (outgoing.proxies), so the
+  # proxy resolves the engines' names and curl_cffi never does. Without it, nothing is set.
   command:
   - /opt/collhive/python/bin/python3
   - -c
@@ -76,6 +77,9 @@ daemons:
       import json, logging, os, re, runpy, secrets, sys, threading, types
       s = json.loads(os.environ["WEB_SEARCH_SETTINGS"])
       s["server"]["secret_key"] = secrets.token_hex(32)
+      proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+      if proxy:  # the engines' requests all go to the egress proxy by hostname (CONNECT), so no name is resolved here
+          s["outgoing"]["proxies"] = {"all://": [proxy]}
       p = os.path.join(os.environ["TMPDIR"], "settings.yml")
       with os.fdopen(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
           json.dump(s, f)
