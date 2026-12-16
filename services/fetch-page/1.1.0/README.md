@@ -40,7 +40,7 @@ the call does not fail.
 - The download has a hard deadline of 15 s (`FETCH_DEADLINE_SECONDS`), enforced even against a
   server that sends a byte now and then, with separate connect and read timeouts of 5 s. The
   conversion that follows is bounded by capping the HTML (below); in the worst case measured
-  (a 1 MB, 12-column table) it takes about 10 s in `main` mode, so a call stays under the 30 s
+  (a 1 MB, 12-column table) it takes about 10 s in `main` mode, so a call stays well under the 45 s
   call limit.
 - At most 5 HTTP redirects (a 3xx without a `Location` is an error), each hop checked like the
   first address, plus **one** `<meta http-equiv="refresh">` redirect, which the tool follows

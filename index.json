@@ -56,17 +56,17 @@
           "files": [
             {
               "path": "definition.yaml",
-              "sha256": "4484d5167e3378eb81ac671a0bb031cf8ca2d0a6ea898b60542ed728fa1411f2",
+              "sha256": "dab4f802aecec070b3c314750ead9dfd60be3326400313b4832f3b0eeb7ce0e4",
               "size": 603
             },
             {
               "path": "README.md",
-              "sha256": "6e2a4290ec814c3d6bac7c34807bc791d39add2d7c377bbf467c7e02f98d6bac",
-              "size": 5282
+              "sha256": "20f81bd986cee281fbf149cb5ed933e62f9634a82926f7c7aa445ee324e8d25c",
+              "size": 5287
             },
             {
               "path": "service.py",
-              "sha256": "c0116d326511e7571e6e92f72a9187d5ad3c37d5d7859bf2044ba7cd4a4d1eb2",
+              "sha256": "4e97d66e98fee5625ddb454dca04dfe940ae0b4aaabed0df5f7b7df36f6b190d",
               "size": 16018
             }
           ],

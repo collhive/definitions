@@ -18,4 +18,4 @@ pip_packages:
 npm_packages: []
 network_access: public_web
 auth_type: none
-call_timeout_seconds: 30
+call_timeout_seconds: 45

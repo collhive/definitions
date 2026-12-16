@@ -27,7 +27,7 @@ FETCH_DEADLINE_SECONDS = 15.0  # the whole download, enforced even against a ser
 CONNECT_TIMEOUT_SECONDS = 5.0
 READ_TIMEOUT_SECONDS = 5.0  # waiting for the headers, or for the next chunk of the body
 # Converting the page also takes time (up to about 6 s for 1 MB of HTML in the worst case measured), so the HTML handed
-# to the converters is capped; fetch + conversion then stays well under call_timeout_seconds (30).
+# to the converters is capped; fetch + conversion then stays well under call_timeout_seconds (45).
 MAX_HTML_CHARS = 1_000_000
 MAX_META_REFRESH_DELAY_SECONDS = 5  # a refresh that waits longer than this is a "come back later", not a redirect
 LARGE_TABLE_OUTPUT_CHARS = 20_000_000  # second try for inscriptis when a table passes its default output limit
