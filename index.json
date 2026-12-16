@@ -24,8 +24,8 @@
       ],
       "id": "fetch-page",
       "kind": "service",
-      "name": "Web page reader (text browser)",
-      "summary": "Fetches a public web page and returns its text, rendered by the w3m text browser. It reaches any public website on ports 80 and 443, sends only the page address, and holds no credentials.",
+      "name": "Web page reader",
+      "summary": "Fetches a public web page and returns its main content (article text as Markdown, with title, author and date) or the whole page as text. It runs no JavaScript. It reaches any public website on ports 80 and 443, sends only the page address, and holds no credentials.",
       "versions": [
         {
           "files": [
@@ -51,6 +51,31 @@
             "definition_schema": 1
           },
           "version": "1.0.0"
+        },
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "4484d5167e3378eb81ac671a0bb031cf8ca2d0a6ea898b60542ed728fa1411f2",
+              "size": 603
+            },
+            {
+              "path": "README.md",
+              "sha256": "f0574efc8ef6f1b450977597f5ff13b1ea9838e545a0360eeb56c326c6e54973",
+              "size": 4234
+            },
+            {
+              "path": "service.py",
+              "sha256": "a61971434323ff6d85886e887a45693f526350a4b6a67aceea3508618b891a93",
+              "size": 12264
+            }
+          ],
+          "path": "services/fetch-page/1.1.0",
+          "requires": {
+            "context_api": 1,
+            "definition_schema": 1
+          },
+          "version": "1.1.0"
         }
       ]
     },
@@ -112,6 +137,31 @@
             "definition_schema": 1
           },
           "version": "1.0.1"
+        },
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "79c05ab87742299db8d761513a4534211286ba0a17e53dba5ac4a069e9c68057",
+              "size": 713
+            },
+            {
+              "path": "README.md",
+              "sha256": "ecce9af0e199982e8549d6f18743d1433d76748e0c619e20df4fd3f2bfb4076d",
+              "size": 6034
+            },
+            {
+              "path": "service.py",
+              "sha256": "eafea77df15441b5837cba86ee360945ef2f9a3354e23d5b07f232d9ab637d72",
+              "size": 15610
+            }
+          ],
+          "path": "services/fetch-page-js/1.1.0",
+          "requires": {
+            "context_api": 1,
+            "definition_schema": 1
+          },
+          "version": "1.1.0"
         }
       ]
     },

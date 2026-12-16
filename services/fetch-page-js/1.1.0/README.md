@@ -1,0 +1,85 @@
+# Web page reader (with JavaScript)
+
+Fetches a public web page in headless Chromium, lets the page's JavaScript run and returns the text
+the page shows: by default only its main content, or the whole page. It is for pages the text-browser reader (`fetch-page`) cannot read: single-page apps
+and pages whose content loads after they open.
+
+**Prefer `fetch-page` when the page is plain HTML.** It is fast; this one takes about **6 seconds a
+page** (starting a browser dominates) and needs a much larger sandbox. Attach both: the tool
+descriptions tell the model to try the fast one first.
+
+## Requires a CollHive with "threads per call"
+
+This definition sets `call_nproc: 256` (the threads and processes one call may hold). Chromium needs
+about 130 per call; CollHive's default of 64 makes the browser fail to start (`pthread_create:
+Resource temporarily unavailable`). **Only a CollHive that has the `call_nproc` setting
+can import it.** The definition format has no minimum-version field, so an older CollHive refuses the file
+by name: its definition model forbids unknown fields, and it reports `call_nproc` as one. A CollHive
+that accepts it must also run an updated sandbox-runner: an older runner refuses a service whose
+threads per call are not 64 and says it predates the setting.
+
+## Tool
+
+`fetch_page_js(url, max_chars=20000, wait=1, mode="main")` (read-only)
+
+- `url`: an `http://` or `https://` address. Other schemes, addresses with a user name or password,
+  and addresses without a host are refused before the browser starts.
+- `max_chars`: the most text to return, clamped to 1000-100000. Menus and banners count toward it, so use a larger value for long articles. A longer page is cut, and a
+  `[Cut: ...]` line after the text says how much was shown and how to read more.
+- `wait`: extra seconds to wait after the page has loaded, for content that appears late (0-10, default 1).
+- `mode`: the same as in `fetch-page`.
+  - `main` (default): [trafilatura](https://trafilatura.readthedocs.io/) extracts the article or main
+    text from the page's HTML **after the JavaScript has run** (`page.content()`), as **Markdown**
+    (links are left out to save tokens), with `title`, `author` and `date` when the page has them.
+  - `full`: the browser's own `innerText`, as in 1.0.1 (better than any HTML converter, since the
+    browser knows what is visible). Use it for pages that are not articles: search results,
+    listings, tables, forums.
+  - **Fallback:** when `main` finds fewer than 200 non-whitespace characters of main text (the
+    constant `MAIN_MIN_CHARS`), the tool returns the `full` text and adds a `note` saying so. The
+    `main` logic is the same code as in `fetch-page` (a test checks the two copies are identical).
+- Returns `{"text", "final_url", "status", "mode"}` (`mode` is the one actually used), plus `title`,
+  `author`, `date` when found and a `note` after a fallback: the text of the rendered page, the address after
+  redirects, and the HTTP status of the page itself. An HTTP error page comes back as its text with
+  its status (empty text for an error status with no body).
+- Errors the model can read: a bad address, a page that took too long to load (25 seconds), a host
+  name that does not exist, a connection that was refused, a TLS error, a redirect loop, a file
+  download or any content that is not HTML or text (PDFs, images), and a page that shows no text.
+
+Images, fonts and media are not downloaded (the text does not need them). Logins, cookie walls, bot
+checks and anything that needs clicking are not handled. The browser starts fresh for every call, and
+keeps no cookies between calls.
+
+## Packages and licences
+
+`pip_packages` pins `playwright` and `trafilatura`; their dependencies are not pinned by this file.
+trafilatura 2.4.0 is Apache-2.0 (its main dependencies, lxml, courlan, htmldate and
+dateparser, are BSD or Apache-2.0); the Playwright Python package is Apache-2.0.
+
+## Resources
+
+- **Image: about 1.1 GB** (Debian's `chromium` package plus the `playwright` Python package; Playwright's
+  own browsers are not downloaded, it drives the Debian one). The first build takes a few minutes.
+- **Memory: `memory_mib: 2048` with `max_concurrent_calls: 2`.** Each call needs at least about
+  700 MiB (the Playwright driver alone reserves about that), so more concurrent calls need more
+  memory.
+- **`call_nproc: 256`.** 64 fails and 128 is borderline. The container's process limit follows it
+  (64 + 2 x 256 = 576).
+- **Time: about 6 seconds a page**, up to 25 seconds to load plus the `wait`. `call_timeout_seconds` is 60.
+
+## Network
+
+The service reaches **any public website on ports 80 and 443** (`network_access: public_web`).
+Because it is open to the whole web, CollHive does not let it hold secrets or employee credentials
+(auth none, no secrets); it enforces this on import and on every edit. The service sends the URL
+and nothing else to the sites it fetches. Addresses on private networks, including
+127.0.0.1, localhost, ::1 and 169.254.169.254, are not reachable: Chromium's implicit proxy bypass
+for them is switched off (`<-loopback>`), so they go to the egress proxy, which refuses and logs
+them, and the tool reports the refusal as an error.
+
+Chromium does not work under the sandbox's proxychains preload, so the service starts it without
+the preload and gives it the same egress proxy as an explicit `--proxy-server`, read from the
+sandbox's proxychains config (`/tmp/collhive-proxychains.conf`). The proxy, not the service, decides
+what may be reached. Chromium's own background hosts (Google's sign-in, update and safe-browsing services, which it contacts even in headless mode) are kept off the proxy with a proxy bypass list, where there is no route, so the only hosts contacted are the page's (the tool therefore cannot fetch those Google hosts themselves). Chromium runs with `--no-sandbox` (the container is the sandbox: it cannot
+create namespaces without privileges), `--disable-gpu` and `--disable-dev-shm-usage`.
+
+Requires context API 1.

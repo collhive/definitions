@@ -1,0 +1,21 @@
+kind: service
+id: fetch-page
+name: Web page reader
+description: Fetches a public web page and returns its main content (article text as Markdown, with title, author
+  and date) or the whole page as text. It runs no JavaScript. It reaches any public website on ports 80 and 443,
+  sends only the page address, and holds no credentials.
+version: 1.1.0
+requires:
+  definition_schema: 1
+  context_api: 1
+runtime: python
+entry: service.py
+packages: []
+pip_packages:
+- httpx==0.29.0
+- trafilatura==2.4.0
+- inscriptis==2.9.0
+npm_packages: []
+network_access: public_web
+auth_type: none
+call_timeout_seconds: 30
