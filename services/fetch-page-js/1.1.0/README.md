@@ -40,7 +40,7 @@ threads per call are not 64 and says it predates the setting.
 - Returns `{"text", "final_url", "status", "mode"}`: the text, the address after redirects, the HTTP
   status of the page itself and the mode actually used; plus `title`, `author`, `date` when `main`
   found them, and a `note` after a fallback or when the HTML was cut. A text cut by `max_chars` ends
-  with a `[Cut: ...]` line. An HTTP error page comes back as its text with its status (empty text
+  with a `[Cut: ...]` line. An HTTP error page comes back as its text with its status (empty text, mode `full`,
   for an error status with no body).
 - Same as `fetch-page`: `mode`, the fallback and its note, and `title`, `author`, `date`. Different:
   `fetch-page` returns `url` (not `final_url`), no `status`, and reports a cut in `truncated`; it

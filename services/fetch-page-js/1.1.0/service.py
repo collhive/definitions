@@ -308,7 +308,7 @@ def fetch_page_js(context, url: str, max_chars: int = DEFAULT_MAX_CHARS, wait: f
             "on ports 80 and 443 can be reached."
         )
     if not whole and status is not None and status >= 400:
-        return {"text": "", "mode": mode, "final_url": final_url, "status": status}
+        return {"text": "", "mode": "full", "final_url": final_url, "status": status}
     if not whole:
         raise ToolError(f"The page at {url} shows no text (HTTP status {status}).")
     shortened = len(html) > MAX_HTML_CHARS

@@ -311,10 +311,9 @@ def test_a_table_that_cannot_be_rendered_is_an_error_not_a_crash(site, monkeypat
 
 # ---- fetch-page: time limits ----
 
-def _drip_server(interval: float, stop_after: float = 12.0):
-    """A server that sends its headers, then one byte every `interval` seconds."""
+def _raw_server(handler):
+    """handler(conn) runs for each connection, after the request has been read; returns the base address."""
     import socket as socketlib
-    import time
 
     listener = socketlib.socket()
     listener.bind(("127.0.0.1", 0))
@@ -323,18 +322,32 @@ def _drip_server(interval: float, stop_after: float = 12.0):
     def serve():
         while True:
             conn, _ = listener.accept()
-            conn.recv(65536)
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 100000\r\n\r\n<html><body>")
-            begin = time.monotonic()
-            try:
-                while time.monotonic() - begin < stop_after:
-                    time.sleep(interval)
-                    conn.sendall(b"x")
-            except OSError:
-                pass
+
+            def one(conn=conn):
+                conn.recv(65536)
+                try:
+                    handler(conn)
+                except OSError:
+                    pass
+
+            threading.Thread(target=one, daemon=True).start()
 
     threading.Thread(target=serve, daemon=True).start()
     return f"http://127.0.0.1:{listener.getsockname()[1]}/"
+
+
+def _drip_server(interval: float, stop_after: float = 12.0):
+    """A server that sends its headers, then one byte every `interval` seconds."""
+    import time
+
+    def handler(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 100000\r\n\r\n<html><body>")
+        begin = time.monotonic()
+        while time.monotonic() - begin < stop_after:
+            time.sleep(interval)
+            conn.sendall(b"x")
+
+    return _raw_server(handler)
 
 
 def test_a_slow_drip_server_is_cut_at_the_deadline(monkeypatch):
@@ -347,15 +360,45 @@ def test_a_slow_drip_server_is_cut_at_the_deadline(monkeypatch):
     assert time.monotonic() - started < 5
 
 
-def test_the_deadline_ends_a_read_that_is_waiting_for_the_next_chunk(monkeypatch):
+def test_the_deadline_cuts_a_read_that_the_read_timeout_would_still_wait_for(monkeypatch):
     import time
+
+    monkeypatch.setattr(fetch, "FETCH_DEADLINE_SECONDS", 1.0)
+    monkeypatch.setattr(fetch, "READ_TIMEOUT_SECONDS", 5.0)  # longer than the 2.5 s until the next byte
+    started = time.monotonic()
+    with pytest.raises(ToolError, match="took longer"):
+        fetch.fetch_page(None, _drip_server(2.5))
+    assert time.monotonic() - started < 2.0  # before the next byte would have arrived
+
+
+def test_a_server_that_drips_its_headers_is_cut_at_the_deadline(monkeypatch):
+    import time
+
+    def handler(conn):
+        conn.sendall(b"HTTP/1.1 200 OK\r\n")
+        for _ in range(20):
+            time.sleep(0.8)
+            conn.sendall(b"X-A: b\r\n")
 
     monkeypatch.setattr(fetch, "FETCH_DEADLINE_SECONDS", 1.0)
     monkeypatch.setattr(fetch, "READ_TIMEOUT_SECONDS", 5.0)
     started = time.monotonic()
+    with pytest.raises(ToolError, match="took longer than 1 seconds"):
+        fetch.fetch_page(None, _raw_server(handler))
+    assert time.monotonic() - started < 3.0
+
+
+def test_a_cut_body_that_looks_like_a_clean_end_is_not_returned(monkeypatch):
+    import time
+
+    def handler(conn):  # no Content-Length: the end of the body is the end of the connection
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html><body><p>partial text " + b"word " * 60)
+        time.sleep(6)
+
+    monkeypatch.setattr(fetch, "FETCH_DEADLINE_SECONDS", 1.0)
+    monkeypatch.setattr(fetch, "READ_TIMEOUT_SECONDS", 5.0)
     with pytest.raises(ToolError, match="took longer"):
-        fetch.fetch_page(None, _drip_server(2.5))
-    assert time.monotonic() - started < 2.0  # not at the 2.5 s the next byte would take
+        fetch.fetch_page(None, _raw_server(handler))
 
 
 def test_a_huge_flat_page_is_cut_before_conversion_and_stays_fast(site):
@@ -593,9 +636,9 @@ def test_js_proxy_refusal_is_an_error(browser):
         browser({"status": 403, "html": "<html><body>The destination is not a public address</body></html>", "inner": "The destination is not a public address"})
 
 
-def test_js_error_status_with_no_body_returns_empty_text_and_the_mode(browser):
+def test_js_error_status_with_no_body_returns_empty_text_in_full_mode(browser):
     result = browser({"goto_error": "net::ERR_HTTP_RESPONSE_CODE_FAILURE at https://example.org/", "response_event": 404})
-    assert result == {"text": "", "mode": "main", "final_url": "https://example.org/final", "status": 404}
+    assert result == {"text": "", "mode": "full", "final_url": "https://example.org/final", "status": 404}
 
 
 def test_js_a_page_with_no_text_is_an_error(browser):
@@ -610,6 +653,14 @@ def test_js_a_failure_reading_the_page_is_an_error_the_model_can_read(browser):
         browser({"html": ARTICLE, "inner": ARTICLE_INNER, "content_error": "Target crashed"})
     with pytest.raises(ToolError, match="Could not load"):
         browser({"html": ARTICLE, "inner": ARTICLE_INNER, "content_error": "Execution context was destroyed"})
+
+
+def test_js_the_html_handed_to_the_extractor_is_capped(browser, monkeypatch):
+    seen = []
+    real = js._extract_main
+    monkeypatch.setattr(js, "_extract_main", lambda html: (seen.append(len(html)), real(html))[1])
+    browser({"html": "<html><body>" + "<p>word word word word.</p>" * 60000 + "</body></html>", "inner": "word " * 500})
+    assert seen and max(seen) <= js.MAX_HTML_CHARS
 
 
 def test_js_a_huge_page_is_cut_before_extraction_with_a_note(browser):

@@ -23,7 +23,7 @@ from collhive import ToolError, tool
 DEFAULT_MAX_CHARS = 20000
 MIN_MAX_CHARS = 1000
 MAX_MAX_CHARS = 100000
-FETCH_DEADLINE_SECONDS = 15.0  # the whole download, enforced even against a server that sends a byte now and then
+FETCH_DEADLINE_SECONDS = 15.0  # the whole fetch (connect, redirects, headers, body), enforced even against a server that sends a byte now and then
 CONNECT_TIMEOUT_SECONDS = 5.0
 READ_TIMEOUT_SECONDS = 5.0  # waiting for the headers, or for the next chunk of the body
 # Converting the page also takes time (up to about 6 s for 1 MB of HTML in the worst case measured), so the HTML handed
@@ -190,19 +190,66 @@ def _too_slow(url: str) -> ToolError:
     return ToolError(f"Fetching {url} took longer than {FETCH_DEADLINE_SECONDS:g} seconds.")
 
 
-def _get(client: httpx.Client, url: str, deadline: float, redirects_left: int) -> tuple[str, str, bytes, bool, int]:
+class _Deadline:
+    """One deadline for the whole fetch: connecting, every redirect and refresh hop, the headers and the body.
+    A timer fires at the deadline and shuts down the socket of the latest connection (captured from httpx's
+    trace events), which wakes any blocked read or write, even before a response exists."""
+
+    def __init__(self, seconds: float):
+        self.at = time.monotonic() + seconds
+        self.expired = threading.Event()
+        self.stream = None
+        self.timer = threading.Timer(seconds, self._fire)
+        self.timer.daemon = True
+        self.timer.start()
+
+    def trace(self, event: str, info: dict) -> None:
+        if event in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
+            self.stream = info.get("return_value")
+            if self.expired.is_set():
+                self._cut()
+
+    def _fire(self) -> None:
+        self.expired.set()
+        self._cut()
+
+    def _cut(self) -> None:
+        try:
+            self.stream.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+        except Exception:  # noqa: BLE001 - best effort; the connect and read timeouts are the backstop
+            pass
+
+    def remaining(self) -> float:
+        return self.at - time.monotonic()
+
+    def stop(self) -> None:
+        self.timer.cancel()
+
+
+def _too_slow(url: str) -> ToolError:
+    return ToolError(f"Fetching {url} took longer than {FETCH_DEADLINE_SECONDS:g} seconds.")
+
+
+def _get(client: httpx.Client, url: str, clock: _Deadline, redirects_left: int) -> tuple[str, str, bytes, bool, int]:
     """GET one address, following HTTP redirects by hand (each hop is checked like the first address).
-    The download ends at `deadline` even when the server keeps sending a byte now and then: a timer shuts the
-    connection down, so the read stops instead of waiting for the next chunk.
     Returns (final url, content type, body, whether the body was cut at the size cap, redirects left)."""
     while True:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        remaining = clock.remaining()
+        if remaining <= 0 or clock.expired.is_set():
             raise _too_slow(url)
-        expired = threading.Event()
-        timer = None
         try:
-            with client.stream("GET", url, timeout=httpx.Timeout(min(READ_TIMEOUT_SECONDS, remaining), connect=min(CONNECT_TIMEOUT_SECONDS, remaining))) as response:
+            with client.stream(
+                "GET", url,
+                extensions={
+                    "trace": clock.trace,
+                    "timeout": {
+                        "connect": min(CONNECT_TIMEOUT_SECONDS, remaining),
+                        "read": READ_TIMEOUT_SECONDS,  # the deadline's socket shutdown, not this, ends a late read
+                        "write": READ_TIMEOUT_SECONDS,
+                        "pool": READ_TIMEOUT_SECONDS,
+                    },
+                },
+            ) as response:
                 if response.is_redirect:
                     if not response.headers.get("location"):
                         raise ToolError(f"The page at {url} answered HTTP {response.status_code} without saying where to go.")
@@ -217,17 +264,6 @@ def _get(client: httpx.Client, url: str, deadline: float, redirects_left: int) -
                 kind = content_type.split(";")[0].strip().lower()
                 if kind and kind not in ACCEPTED_TYPES:
                     raise ToolError(f"{url} is not a web page (content type {kind}); only HTML and text pages are read.")
-
-                def expire():
-                    expired.set()
-                    try:
-                        response.extensions["network_stream"].get_extra_info("socket").shutdown(socket.SHUT_RDWR)
-                    except Exception:  # noqa: BLE001 - best effort; the read timeout is the backstop
-                        pass
-
-                timer = threading.Timer(max(deadline - time.monotonic(), 0.01), expire)
-                timer.daemon = True
-                timer.start()
                 chunks, size = [], 0
                 for chunk in response.iter_bytes():
                     chunks.append(chunk)
@@ -235,26 +271,25 @@ def _get(client: httpx.Client, url: str, deadline: float, redirects_left: int) -
                     if size > MAX_BODY_BYTES:
                         chunks = [b"".join(chunks)[:MAX_BODY_BYTES]]
                         break
-                    if time.monotonic() > deadline:
+                    if clock.remaining() <= 0:
                         raise _too_slow(url)
-                if expired.is_set():
+                if clock.expired.is_set():  # the shutdown can look like a clean end of the body
                     raise _too_slow(url)
                 return str(response.url), content_type, b"".join(chunks), size > MAX_BODY_BYTES, redirects_left
         except httpx.TimeoutException:
-            raise (_too_slow(url) if expired.is_set() else ToolError(f"Fetching {url} timed out (the site is slow or not answering).")) from None
+            raise (_too_slow(url) if clock.expired.is_set() else ToolError(f"Fetching {url} timed out (the site is slow or not answering).")) from None
         except httpx.TooManyRedirects:
             raise ToolError(f"{url} redirects in a loop.") from None
         except httpx.ConnectError as error:
+            if clock.expired.is_set():
+                raise _too_slow(url) from None
             raise ToolError(f"Could not connect to {url}: the host does not exist, is unreachable, or is not a public website on port 80 or 443 ({str(error)[:150]}).") from None
         except httpx.InvalidURL:
             raise ToolError("url is not a valid web address.") from None
         except httpx.HTTPError as error:
-            if expired.is_set():
+            if clock.expired.is_set():
                 raise _too_slow(url) from None
             raise ToolError(f"Could not fetch {url}: {type(error).__name__}: {str(error)[:150]}") from None
-        finally:
-            if timer:
-                timer.cancel()
 
 
 @tool(read_only=True)
@@ -278,18 +313,21 @@ def fetch_page(context, url: str, max_chars: int = DEFAULT_MAX_CHARS, mode: Lite
     if mode not in ("main", "full"):
         raise ToolError('mode must be "main" or "full".')
     limit = min(max(int(max_chars), MIN_MAX_CHARS), MAX_MAX_CHARS)
-    deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
     redirects_left, refreshes_left = MAX_REDIRECTS, MAX_META_REFRESHES
-    with httpx.Client(headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1"}, follow_redirects=False, trust_env=False) as client:
-        while True:
-            final_url, content_type, body, cut, redirects_left = _get(client, url, deadline, redirects_left)
-            html = _decode(body, content_type)
-            plain = content_type.split(";")[0].strip().lower() == "text/plain"
-            target = _meta_refresh_target(html, final_url) if refreshes_left and not plain else None
-            if target is None:
-                break
-            refreshes_left -= 1
-            url = target
+    clock = _Deadline(FETCH_DEADLINE_SECONDS)
+    try:
+        with httpx.Client(headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1"}, follow_redirects=False, trust_env=False) as client:
+            while True:
+                final_url, content_type, body, cut, redirects_left = _get(client, url, clock, redirects_left)
+                html = _decode(body, content_type)
+                plain = content_type.split(";")[0].strip().lower() == "text/plain"
+                target = _meta_refresh_target(html, final_url) if refreshes_left and not plain else None
+                if target is None:
+                    break
+                refreshes_left -= 1
+                url = target
+    finally:
+        clock.stop()
     shortened = False
     if plain:
         page = {"text": _tidy(html), "mode": "full"}

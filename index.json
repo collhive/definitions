@@ -61,13 +61,13 @@
             },
             {
               "path": "README.md",
-              "sha256": "20f81bd986cee281fbf149cb5ed933e62f9634a82926f7c7aa445ee324e8d25c",
-              "size": 5287
+              "sha256": "0122611ac1175face15412a32ba27176cc90ab5307e54ae8d4b903798a217172",
+              "size": 5368
             },
             {
               "path": "service.py",
-              "sha256": "4e97d66e98fee5625ddb454dca04dfe940ae0b4aaabed0df5f7b7df36f6b190d",
-              "size": 16018
+              "sha256": "f8936b9a7cef08c4d0dd838780b98455a4b73e0f2bc1f802c713b8c35ea325d0",
+              "size": 17299
             }
           ],
           "path": "services/fetch-page/1.1.0",
@@ -147,13 +147,13 @@
             },
             {
               "path": "README.md",
-              "sha256": "0ce42d1058f6a99212e5e33033d8ae80b1c4a4b90eebd498ccee684857fa4ba4",
-              "size": 6571
+              "sha256": "4f92471230cc03f16b21b2ea035adf5c5ea7456f016d2baaa393adc2a2ab190b",
+              "size": 6585
             },
             {
               "path": "service.py",
-              "sha256": "f1d2df0c5c7ea072534a5216ef3f2bf384126748480e96b0e40ada43c1b40124",
-              "size": 16644
+              "sha256": "1ecbb6d07f585ab302688889374a520637c359e1bfa28b83393e8b69ff7cb7bc",
+              "size": 16646
             }
           ],
           "path": "services/fetch-page-js/1.1.0",

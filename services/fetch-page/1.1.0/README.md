@@ -33,12 +33,12 @@ the call does not fail.
   actually used.
 - Returns `{"url", "text", "mode"}` (`url` is the address after redirects), plus `title`, `author`, `date` when found (`main` only),
   `truncated` when the text or the page was cut, and `note` when the page fell back to `full` or may
-  need JavaScript. `url` is the address after redirects.
+  need JavaScript.
 
 ### Fetching
 
 - The download has a hard deadline of 15 s (`FETCH_DEADLINE_SECONDS`), enforced even against a
-  server that sends a byte now and then, with separate connect and read timeouts of 5 s. The
+  server that sends a byte now and then, with connect and read timeouts of 5 s as a backstop. The deadline covers connecting, every redirect hop, the headers and the body (a timer shuts the connection down). The
   conversion that follows is bounded by capping the HTML (below); in the worst case measured
   (a 1 MB, 12-column table) it takes about 10 s in `main` mode, so a call stays well under the 45 s
   call limit.
