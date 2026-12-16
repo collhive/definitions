@@ -15,7 +15,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install tools
-        run: pip install check-jsonschema pytest -r requirements.txt
+        run: pip install check-jsonschema pytest -r requirements.txt -r tests/requirements.txt
       - name: Validate every definition.yaml against the schema
         run: |
           find workspaces services -name definition.yaml -print0 \

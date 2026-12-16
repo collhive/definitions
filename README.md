@@ -55,7 +55,7 @@ from an internal web server and add that URL as a source.
 
 1. Copy the latest version folder of a definition (or start a new `services/<id>/1.0.0/`).
 2. Edit `definition.yaml` (see the schema) and the code; put the new version in its own folder.
-3. Run `pip install -r requirements.txt`, then `python scripts/build_index.py` to regenerate `index.json`, and `python -m pytest tests`.
+3. Run `pip install -r requirements.txt -r tests/requirements.txt` (the latter is for the page-reader tests), then `python scripts/build_index.py` to regenerate `index.json`, and `python -m pytest tests`.
 4. Open a pull request. CI validates every `definition.yaml` against the schema, runs the tests and
    fails if `index.json` is stale.
 
