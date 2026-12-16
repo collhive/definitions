@@ -385,6 +385,16 @@
           "title": "Npm Packages",
           "type": "array"
         },
+        "files": {
+          "default": [],
+          "description": "Files fetched when the image is built: each an https:// url pinned by its sha256, placed read-only at path, or unpacked into the folder path with unpack (.zip, .tar, .tar.gz, .tgz, .tar.xz, .txz, .tar.bz2). Nothing from them runs at build time. Needs requires.context_api 3. Absent: none.",
+          "items": {
+            "$ref": "#/$defs/EnvironmentFile"
+          },
+          "maxItems": 32,
+          "title": "Files",
+          "type": "array"
+        },
         "allow_install_scripts": {
           "default": false,
           "title": "Allow Install Scripts",
