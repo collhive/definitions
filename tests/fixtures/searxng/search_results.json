@@ -1,0 +1,240 @@
+{
+ "query": "python programming language",
+ "results": [
+  {
+   "url": "https://en.wikipedia.org/wiki/Python",
+   "title": "Python",
+   "content": "Topics referred to by the same term",
+   "engine": "wikipedia",
+   "template": "default.html",
+   "img_src": "",
+   "thumbnail": "",
+   "priority": "",
+   "engines": [
+    "wikipedia"
+   ],
+   "positions": [
+    1
+   ],
+   "score": 1.0,
+   "category": "general",
+   "publishedDate": null,
+   "iframe_src": null
+  },
+  {
+   "title": "ePython: An implementation of Python for the many-core Epiphany coprocessor",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "",
+   "publishedDate": "2020-10-28T09:01:27",
+   "pubdate": "2020-10-28 09:01:27",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "arxiv"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    1
+   ],
+   "score": 1.0,
+   "category": "science",
+   "template": "paper.html",
+   "content": "The Epiphany is a many-core, low power, low on-chip memory architecture and one can very cheaply gain access to a number of parallel cores which is beneficial for HPC education and prototyping. The very low power nature of these architectures also means that there is potential for their use in future HPC machines, however there is a high barrier to entry in programming them due to the associated complexities and immaturity of supporting tools. In this paper we present our work on ePython, a subset of Python for the Epiphany and similar many-core co-processors. Due to the limited on-chip memory per core we have developed a new Python interpreter and this, combined with additional support for parallelism, has meant that novices can take advantage of Python to very quickly write parallel codes on the Epiphany and explore concepts of HPC using a smaller scale parallel machine. The high level nature of Python opens up new possibilities on the Epiphany, we examine a computationally intensive Gauss-Seidel code from the programmability and performance perspective, discuss running Python hybrid on both the host CPU and Epiphany, and interoperability between a full Python interpreter on the \u2026",
+   "url": "http://arxiv.org/abs/2010.14827v1",
+   "engine": "arxiv",
+   "date_of_publication": {
+    "datetime": "2020-10-28T09:01:27"
+   },
+   "comments": "Preprint of article in the 6th Workshop on Python for High-Performance and Scientific Computing",
+   "tags": [
+    "cs.DC",
+    "cs.PL"
+   ],
+   "type": "",
+   "authors": [
+    "Nick Brown"
+   ],
+   "editor": "",
+   "publisher": "",
+   "journal": "In 2016 6th Workshop on Python for High-Performance and Scientific Computing (PyHPC) (pp. 59-66). IEEE",
+   "volume": "",
+   "pages": "",
+   "number": "",
+   "doi": "10.1109/PyHPC.2016.012",
+   "issn": [],
+   "isbn": [],
+   "pdf_url": "https://arxiv.org/pdf/2010.14827v1",
+   "html_url": ""
+  },
+  {
+   "title": "ArcadeDB in Python: An In-Process Multi-Model Database",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "",
+   "publishedDate": "2026-11-05T13:04:20",
+   "pubdate": "2026-11-05 13:04:20",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "arxiv"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    2
+   ],
+   "score": 0.5,
+   "category": "science",
+   "template": "paper.html",
+   "content": "Some Python workflows need transactional reads and writes over documents, traversals over a graph, and similarity search over vector embeddings. In practice these are split across separate systems (a document store, a graph engine, and a vector index), and the data is copied between them and kept consistent by application code. ArcadeDB is an open-source multi-model database engine, written in Java, that supports all three access patterns and can be embedded in a host process. We present arcadedb-embedded, a Python package that runs ArcadeDB inside the Python process via JPype, using a Java Runtime Environment bundled in the wheel. One pip install gives a database with documents, a property graph, and vector search, and needs no Java installation. Query results can be returned as Python lists, NumPy arrays, pandas DataFrames, or Arrow tables. We demonstrate a hybrid retrieval workflow that chains vector search, SQL filtering, and graph traversal over one dataset. We benchmark arcadedb-embedded against SQLite, DuckDB, LadybugDB, and Chroma, and report its costs.",
+   "url": "http://arxiv.org/abs/2611.07971v1",
+   "engine": "arxiv",
+   "date_of_publication": {
+    "datetime": "2026-11-05T13:04:20"
+   },
+   "comments": "12 pages. Published in the SciPy Proceedings 2026 (Proceedings of the 25th Python in Science Conference), https://proceedings.scipy.org/articles/fwvt2525",
+   "tags": [
+    "cs.DB",
+    "cs.IR"
+   ],
+   "type": "",
+   "authors": [
+    "Taewoon Kim"
+   ],
+   "editor": "",
+   "publisher": "",
+   "journal": "Proceedings of the 25th Python in Science Conference (SciPy 2026)",
+   "volume": "",
+   "pages": "",
+   "number": "",
+   "doi": "10.25080/fwvt2525",
+   "issn": [],
+   "isbn": [],
+   "pdf_url": "https://arxiv.org/pdf/2611.07971v1",
+   "html_url": ""
+  },
+  {
+   "title": "Papers presented at the 32nd International Conference on Logic Programming (ICLP 2016)",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "",
+   "publishedDate": "2016-08-18T21:58:34",
+   "pubdate": "2016-08-18 21:58:34",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "arxiv"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    3
+   ],
+   "score": 0.3333333333333333,
+   "category": "science",
+   "template": "paper.html",
+   "content": "This is the list of the full papers accepted for presentation at the 32nd International Conference on Logic Programming, New York City, USA, October 18-21, 2016. In addition to the main conference itself, ICLP hosted four pre-conference workshops, the Autumn School on Logic Programing, and a Doctoral Consortium. The final versions of the full papers will be published in a special issue of the journal Theory and Practice of Logic Programming (TPLP). We received eighty eight abstract submissions, of which twenty seven papers were accepted for publication as TPLP rapid communications. Papers deemed of sufficiently high quality to be presented as the conference, but not enough to be appear in TPLP, will be published as Technical Communications in the OASIcs series. Fifteen papers fell into this category.",
+   "url": "http://arxiv.org/abs/1608.05440v1",
+   "engine": "arxiv",
+   "date_of_publication": {
+    "datetime": "2016-08-18T21:58:34"
+   },
+   "comments": "To be published at Theory and Practive of Logic Programming",
+   "tags": [
+    "cs.PL",
+    "cs.LO"
+   ],
+   "type": "",
+   "authors": [
+    "Manuel Carro",
+    "Andy King"
+   ],
+   "editor": "",
+   "publisher": "",
+   "journal": "Theory and Practice of Logic Programming, Vol. 16, 2016",
+   "volume": "",
+   "pages": "",
+   "number": "",
+   "doi": "",
+   "issn": [],
+   "isbn": [],
+   "pdf_url": "https://arxiv.org/pdf/1608.05440v1",
+   "html_url": ""
+  },
+  {
+   "template": "default.html",
+   "title": "Python (programming language) - Wikipedia",
+   "content": "Python is a high-level, general-purpose programming language that emphasizes code readability, simplicity, and ease-of-writing with the\u2026",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "",
+   "publishedDate": "2026-12-14T06:38:15",
+   "pubdate": "2026-12-14 06:38:15",
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "brave"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    1
+   ],
+   "score": 1.0,
+   "category": "general",
+   "url": "http:///go/v1/AV8CpEi1WyswayJLkAHHCf4aof9yeREK6EoHB4ApgClE7nTzMRVdCaxFXulLjTDQb7JSuLq61FzxhUVbeVV2OsF5qKme78KwTeqvXTbJ55YYJRX2isRDxCk2xcnFDQEsfGw5c4DuNU62cjdQ9R_ZBBnLv0oco8GpE8xqKr7rwqMN2kWAIkHYJ-qKYGWTrO4gqZ_j8RvY1xPFiDaSxvvTY5rftwaxSYdfdQ0E9XEE",
+   "engine": "brave"
+  },
+  {
+   "template": "default.html",
+   "title": "Welcome to Python.org",
+   "content": "Python is a programming language that lets you work quickly and integrate systems more effectively.",
+   "img_src": "",
+   "iframe_src": "",
+   "audio_src": "",
+   "thumbnail": "",
+   "publishedDate": null,
+   "pubdate": null,
+   "length": null,
+   "views": "",
+   "author": "",
+   "metadata": "",
+   "priority": "",
+   "engines": [
+    "brave"
+   ],
+   "open_group": false,
+   "close_group": false,
+   "positions": [
+    2
+   ],
+   "score": 0.5,
+   "category": "general",
+   "url": "http:///go/v1/AV8CpEi1WyswayJLkAHHCf4aof9yeREK6EoHB4ApgbJTMubtUn8HOrEyIFiC00l3fx8EgnNsqHvZ0S2jk_ZfSkOpS7f6HIi7XhMZ8KOESnbf7xM4fTZ3-yViI1YZ6acD9prShkSpdGQ6J-lEp7f3TN2TaVRiH_rDCXRDzJhXeqJ7ZFtB6v7QvbML",
+   "engine": "brave"
+  }
+ ],
+ "answers": [],
+ "corrections": [],
+ "infoboxes": [],
+ "suggestions": [],
+ "unresponsive_engines": []
+}

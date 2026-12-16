@@ -1,0 +1,81 @@
+kind: service
+id: web-search
+name: Web search
+description: Searches the web through a private SearXNG metasearch server that runs inside the service's container
+  and asks a short list of public engines (DuckDuckGo, Brave, Wikipedia and others) on your behalf. No API key. It
+  returns titles, addresses and snippets, never the pages themselves; use a page reader for those. Queries leave
+  the container for the public engines through the egress proxy, and an engine may refuse or slow down an
+  automated client.
+version: 1.0.0
+requires:
+  definition_schema: 1
+  context_api: 3
+runtime: python
+entry: service.py
+packages: []
+pip_packages:
+- certifi==2026.11.20
+- babel==2.19.0
+- flask-babel==4.0.0
+- flask==3.1.3
+- jinja2==3.1.6
+- lxml==6.2.1
+- pygments==2.21.0
+- python-dateutil==3.0.0
+- pyyaml==6.0.4
+- curl_cffi==0.17.0
+- valkey==6.1.1
+- markdown-it-py==4.3.0
+- msgspec==0.23.0
+- typer==0.29.1
+- isodate==0.7.2
+- whitenoise==6.12.0
+- typing-extensions==4.16.0
+npm_packages: []
+files:
+- url: https://github.com/searxng/searxng/archive/24d2ed53d4df3d2693700beae5c2db3a610e67e3.tar.gz
+  sha256: cdc14424cdec78e624d4e2cd3748d147630c110073f6ad678af0a2435549415a
+  path: /opt/searxng
+  unpack: true
+  strip_components: 1
+network_access: public_web
+auth_type: none
+call_timeout_seconds: 45
+daemons:
+- name: searxng
+  # The command writes SearXNG's settings (the JSON in WEB_SEARCH_SETTINGS plus a fresh secret_key) into the
+  # daemon's private TMPDIR, then replaces itself with SearXNG's own server (python -m searx.webapp), which
+  # binds 127.0.0.1:8888 only. The settings are in env because one command token holds at most 1024 characters.
+  command:
+  - /opt/collhive/python/bin/python3
+  - -c
+  - |
+    import json, os, secrets, sys
+    s = json.loads(os.environ["WEB_SEARCH_SETTINGS"])
+    s["server"]["secret_key"] = secrets.token_hex(32)
+    p = os.path.join(os.environ["TMPDIR"], "settings.yml")
+    with os.fdopen(os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump(s, f)
+    os.environ["SEARXNG_SETTINGS_PATH"] = p
+    os.execv(sys.executable, [sys.executable, "-m", "searx.webapp"])
+  env:
+    PYTHONPATH: /opt/searxng
+    WEB_SEARCH_SETTINGS: >-
+      {"use_default_settings": {"engines": {"keep_only": ["duckduckgo", "brave", "wikipedia", "wikidata",
+      "duckduckgo news", "brave.news", "wikinews", "arxiv", "pubmed", "crossref", "openalex", "stackoverflow",
+      "github", "mdn", "pypi", "hackernews"]}},
+      "general": {"debug": false, "instance_name": "CollHive web search", "enable_metrics": false,
+      "contact_url": "https://github.com/collhive/definitions"},
+      "search": {"safe_search": 0, "autocomplete": "", "formats": ["html", "json"]},
+      "server": {"bind_address": "127.0.0.1", "port": 8888, "limiter": false, "public_instance": false,
+      "image_proxy": false},
+      "outgoing": {"request_timeout": 5.0, "max_request_timeout": 15.0},
+      "engines": [{"name": "brave", "disabled": false}, {"name": "brave.news", "disabled": false},
+      {"name": "crossref", "disabled": false}, {"name": "openalex", "disabled": false},
+      {"name": "hackernews", "disabled": false}]}
+  ready:
+    port: 8888
+    timeout_seconds: 90
+  restart: on_failure
+  memory_mib: 384
+  max_processes: 32

@@ -1,0 +1,26 @@
+{
+ "query": "zzzz",
+ "results": [],
+ "answers": [],
+ "corrections": [],
+ "infoboxes": [],
+ "suggestions": [],
+ "unresponsive_engines": [
+  [
+   "duckduckgo",
+   "access denied"
+  ],
+  [
+   "brave",
+   "timeout"
+  ],
+  [
+   "wikipedia",
+   "HTTP error"
+  ],
+  [
+   "wikidata",
+   "timeout"
+  ]
+ ]
+}

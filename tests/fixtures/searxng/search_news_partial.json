@@ -1,0 +1,81 @@
+{
+ "query": "python",
+ "results": [
+  {
+   "url": "https://en.wikinews.org/wiki/Conservationists_capture_most_massive_Burmese_python_in_Florida_history",
+   "title": "Conservationists capture most massive Burmese python in Florida history",
+   "content": "Conservancy of Southwest Florida reported having captured a Burmese python (Python bivittatus) measuring nearly 18 feet (5 m) in length and 215 pounds",
+   "metadata": "",
+   "publishedDate": "2024-12-18T10:54:41",
+   "engine": "wikinews",
+   "template": "default.html",
+   "img_src": "",
+   "thumbnail": "",
+   "priority": "",
+   "engines": [
+    "wikinews"
+   ],
+   "positions": [
+    1
+   ],
+   "score": 1.0,
+   "category": "news",
+   "iframe_src": null,
+   "pubdate": "2024-12-18 10:54:41"
+  },
+  {
+   "url": "https://en.wikinews.org/wiki/Wikinews_discusses_DRM_and_DMCA_with_Richard_Stallman_after_GitHub_re-enables_public_access_to_youtube-dl",
+   "title": "Wikinews discusses DRM and DMCA with Richard Stallman after GitHub re-enables public access to youtube-dl",
+   "content": "in July 2008, youtube-dl is a free/libr\u00e9 open source software written in Python which can download videos from various websites. Citing alleged violation",
+   "metadata": "",
+   "publishedDate": "2024-12-19T05:21:26",
+   "engine": "wikinews",
+   "template": "default.html",
+   "img_src": "",
+   "thumbnail": "",
+   "priority": "",
+   "engines": [
+    "wikinews"
+   ],
+   "positions": [
+    2
+   ],
+   "score": 0.5,
+   "category": "news",
+   "iframe_src": null,
+   "pubdate": "2024-12-19 05:21:26"
+  },
+  {
+   "url": "https://en.wikinews.org/wiki/GitHub_blocks_public_access_to_youtube-dl_after_RIAA_issues_DMCA_notice",
+   "title": "GitHub blocks public access to youtube-dl after RIAA issues DMCA notice",
+   "content": "started in July 2008 by Ricardo Garcia, youtube-dl is a script written in Python which can download videos from multiple websites including YouTube, LiveLeak",
+   "metadata": "",
+   "publishedDate": "2024-12-18T12:27:56",
+   "engine": "wikinews",
+   "template": "default.html",
+   "img_src": "",
+   "thumbnail": "",
+   "priority": "",
+   "engines": [
+    "wikinews"
+   ],
+   "positions": [
+    3
+   ],
+   "score": 0.3333333333333333,
+   "category": "news",
+   "iframe_src": null,
+   "pubdate": "2024-12-18 12:27:56"
+  }
+ ],
+ "answers": [],
+ "corrections": [],
+ "infoboxes": [],
+ "suggestions": [],
+ "unresponsive_engines": [
+  [
+   "duckduckgo news",
+   "access denied"
+  ]
+ ]
+}
