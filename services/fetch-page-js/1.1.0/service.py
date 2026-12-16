@@ -49,6 +49,9 @@ DEFAULT_WAIT_SECONDS = 1.0
 MAX_WAIT_SECONDS = 10.0
 NAVIGATION_TIMEOUT_MS = 25000  # + the wait (at most 10 s) + start-up stays under call_timeout_seconds (60)
 MAX_URL_CHARS = 2048
+# Converting the page takes time (up to about 6 s for 1 MB of HTML in the worst case measured): the HTML handed to
+# trafilatura is capped, so fetch + conversion stays well under call_timeout_seconds (60).
+MAX_HTML_CHARS = 1_000_000
 BLOCKED_RESOURCES = ("image", "font", "media")  # the text does not need them; they cost time and memory
 TEXT_TYPES = ("text/", "application/xhtml+xml", "application/xml")
 ALLOWED_SCHEMES = ("http:", "https:", "data:", "blob:", "about:")
@@ -150,7 +153,10 @@ def _read(html: str, mode: str, full_text) -> dict:
         main = _extract_main(html)
         if _size(main.get("text", "")) >= MAIN_MIN_CHARS:
             return {**main, "mode": "main"}
-        whole = _tidy(full_text())
+        try:
+            whole = _tidy(full_text())
+        except Exception:  # noqa: BLE001 - the whole page cannot be rendered: keep whatever main found
+            whole = ""
         if _size(whole) > _size(main.get("text", "")):
             return {"text": whole, "mode": "full", "note": FALLBACK_NOTE}
         if main:
@@ -285,8 +291,13 @@ def fetch_page_js(context, url: str, max_chars: int = DEFAULT_MAX_CHARS, wait: f
                     raise ToolError(f"{url} is not a web page (content type {kind}); only HTML and text pages are read.")
                 if extra_wait:
                     page.wait_for_timeout(int(extra_wait * 1000))
-                raw = page.evaluate("document.body ? document.body.innerText : (document.documentElement ? document.documentElement.textContent : '')")
-                html = page.content() if mode == "main" else ""
+                try:
+                    raw = page.evaluate("document.body ? document.body.innerText : (document.documentElement ? document.documentElement.textContent : '')")
+                    html = page.content() if mode == "main" else ""
+                except PlaywrightError as error:
+                    if any(m in str(error) for m in BROWSER_GONE_MARKERS):
+                        raise _browser_failure(error, f"Could not read {url}") from None
+                    raise _explain(error, url) from None
                 final_url = page.url
         finally:
             browser.close()
@@ -297,10 +308,16 @@ def fetch_page_js(context, url: str, max_chars: int = DEFAULT_MAX_CHARS, wait: f
             "on ports 80 and 443 can be reached."
         )
     if not whole and status is not None and status >= 400:
-        return {"text": "", "final_url": final_url, "status": status}
+        return {"text": "", "mode": mode, "final_url": final_url, "status": status}
     if not whole:
         raise ToolError(f"The page at {url} shows no text (HTTP status {status}).")
-    page = _read(html, mode, lambda: whole)
+    shortened = len(html) > MAX_HTML_CHARS
+    page = _read(html[:MAX_HTML_CHARS], mode, lambda: whole)
+    if shortened and page["mode"] == "main":
+        page["note"] = (
+            f"The page is very large: only its first {MAX_HTML_CHARS:,} characters of HTML were read for "
+            "the main content, so text further down is missing; use mode=full to read the rest."
+        )
     text = page["text"]
     if len(text) > limit:
         text = (

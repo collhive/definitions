@@ -31,22 +31,34 @@ the call does not fail.
   listing or table page are below), the tool returns the whole page as `full` would and adds a
   `note` saying so, so a non-article page never comes back empty. The result's `mode` is the mode
   actually used.
-- Returns `{"url", "text", "mode"}`, plus `title`, `author`, `date` when found (`main` only),
+- Returns `{"url", "text", "mode"}` (`url` is the address after redirects), plus `title`, `author`, `date` when found (`main` only),
   `truncated` when the text or the page was cut, and `note` when the page fell back to `full` or may
   need JavaScript. `url` is the address after redirects.
 
 ### Fetching
 
-- Total budget 25 s (the call limit is 30), with separate connect (6 s) and read (10 s) timeouts.
-- At most 5 HTTP redirects, each hop checked like the first address, plus **one**
-  `<meta http-equiv="refresh">` redirect, which the tool follows itself.
-- The body is streamed and cut at 5 MB; the result says when that happened.
+- The download has a hard deadline of 15 s (`FETCH_DEADLINE_SECONDS`), enforced even against a
+  server that sends a byte now and then, with separate connect and read timeouts of 5 s. The
+  conversion that follows is bounded by capping the HTML (below); in the worst case measured
+  (a 1 MB, 12-column table) it takes about 10 s in `main` mode, so a call stays under the 30 s
+  call limit.
+- At most 5 HTTP redirects (a 3xx without a `Location` is an error), each hop checked like the
+  first address, plus **one** `<meta http-equiv="refresh">` redirect, which the tool follows
+  itself: only when it waits 5 s or less, only to a web address other than the page itself, and
+  not in plain text. Any other refresh is ignored and the page that was fetched is used.
+- The body is streamed and cut at 5 MB; the result says when that happened. Only the first
+  1,000,000 characters of an HTML page are converted (`MAX_HTML_CHARS`), and the `note` says when
+  the rest was left out.
 - Only HTML, XHTML and plain text are read; any other content type is an error naming it. Plain
-  text is returned as it is.
+  text is tidied (runs of blank lines collapse) and returned without extraction.
 - An error status (4xx, 5xx) is an error ("returned HTTP 404"), never returned as if it were the
   content.
 - The body is decoded with the charset the server declares, else the one the page declares in a
-  `<meta>` tag, else UTF-8 (invalid bytes are replaced).
+  `<meta>` tag, else UTF-8 (invalid bytes are replaced). A name that is not a text encoding
+  (`idna`, `punycode`, `undefined`, `base64`, ...) is ignored.
+- A table too big for inscriptis' default output limit is retried with a much larger limit; a
+  page that still cannot be rendered as `full` is an error, and in the `main` fallback the thin
+  main text is kept.
 
 ## Which tool to use
 

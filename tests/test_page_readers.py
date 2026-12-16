@@ -80,10 +80,7 @@ class Site:
 
 
 @pytest.fixture
-def site(monkeypatch):
-    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-        monkeypatch.delenv(key, raising=False)
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+def site():
     s = Site()
     yield s
     s.server.shutdown()
@@ -192,8 +189,8 @@ def test_non_html_content_types_are_refused_by_name(site, ctype):
 def test_plain_text_is_returned_as_it_is(site):
     site.add("/t", b"line one\n\n\n\nline two\n", ctype="text/plain; charset=utf-8")
     result = read(site, "/t")
-    assert result["text"] == "line one\n\nline two"
-    assert "note" not in result or fetch.FALLBACK_NOTE not in result["note"]
+    assert result["text"] == "line one\n\nline two"  # tidied: runs of blank lines collapse
+    assert result["mode"] == "full" and fetch.FALLBACK_NOTE not in result.get("note", "")
 
 
 def test_oversized_body_is_cut_at_the_cap_and_says_so(site, monkeypatch):
@@ -240,8 +237,7 @@ def test_a_page_asking_for_javascript_carries_the_note(site):
     assert fetch.JS_NOTE in result["note"]
 
 
-def test_unreachable_host_is_an_error(monkeypatch):
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+def test_unreachable_host_is_an_error():
     with pytest.raises(ToolError, match="Could not connect"):
         fetch.fetch_page(None, "http://127.0.0.1:9/")
 
@@ -250,6 +246,161 @@ def test_unreachable_host_is_an_error(monkeypatch):
 def test_url_checks_are_kept(url):
     with pytest.raises(ToolError):
         fetch.fetch_page(None, url)
+
+
+# ---- fetch-page: charsets that are not text encodings ----
+
+@pytest.mark.parametrize("name", ["idna", "punycode", "undefined", "base64", "hex", "rot13", "zlib", "no-such-charset"])
+def test_a_charset_that_is_not_a_text_encoding_falls_back_to_utf8(site, name):
+    site.add("/c", page("article.html"), ctype=f"text/html; charset={name}")
+    assert read(site, "/c")["title"] == "Rivers of the North"
+
+
+@pytest.mark.parametrize("name", ["idna", "punycode", "undefined"])
+def test_a_meta_charset_that_is_not_a_text_encoding_falls_back_to_utf8(site, name):
+    body = page("article.html").replace(b'<meta charset="utf-8">', f'<meta charset="{name}">'.encode())
+    assert f'charset="{name}"'.encode() in body
+    site.add("/c", body, ctype="text/html")
+    assert read(site, "/c")["title"] == "Rivers of the North"
+
+
+def test_a_bad_header_charset_still_lets_the_meta_charset_decide(site):
+    site.add("/c", page("latin1.html"), ctype="text/html; charset=undefined")
+    assert "Premières implantations" in read(site, "/c")["text"]
+
+
+# ---- fetch-page: tables too big for inscriptis ----
+
+WIDE_TABLE = (
+    "<html><body><table>"
+    + "".join("<tr>" + "".join(f"<td>{'a long descriptive cell value for padding' if r == 0 else 'x'}</td>" for c in range(12)) + "</tr>" for r in range(2500))
+    + "</table></body></html>"
+).encode()
+
+
+def test_the_wide_table_really_passes_inscriptis_default_limit():
+    with pytest.raises(ValueError):
+        fetch.inscriptis.get_text(WIDE_TABLE.decode())
+
+
+def test_full_mode_renders_a_table_over_the_default_limit(site):
+    site.add("/wide", WIDE_TABLE)
+    result = read(site, "/wide", mode="full", max_chars=1000)
+    assert result["mode"] == "full" and "a long descriptive cell value" in result["text"]
+
+
+def test_main_mode_on_such_a_table_does_not_crash(site):
+    site.add("/wide", WIDE_TABLE)
+    assert read(site, "/wide")["text"]
+
+
+def test_a_table_that_cannot_be_rendered_is_an_error_not_a_crash(site, monkeypatch):
+    monkeypatch.setattr(fetch, "LARGE_TABLE_OUTPUT_CHARS", 10_000)
+    site.add("/wide", WIDE_TABLE)
+    with pytest.raises(ToolError, match="too large"):
+        read(site, "/wide", mode="full")
+    # main -> full fallback that cannot render the page: what main found is kept, no crash
+    def refuse(html):
+        raise ToolError("too large")
+
+    monkeypatch.setattr(fetch, "_full_text", refuse)
+    site.add("/listing", page("listing.html"))
+    result = read(site, "/listing")
+    assert result["mode"] == "main" and "Departures" in result["text"]
+
+
+# ---- fetch-page: time limits ----
+
+def _drip_server(interval: float, stop_after: float = 12.0):
+    """A server that sends its headers, then one byte every `interval` seconds."""
+    import socket as socketlib
+    import time
+
+    listener = socketlib.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(4)
+
+    def serve():
+        while True:
+            conn, _ = listener.accept()
+            conn.recv(65536)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 100000\r\n\r\n<html><body>")
+            begin = time.monotonic()
+            try:
+                while time.monotonic() - begin < stop_after:
+                    time.sleep(interval)
+                    conn.sendall(b"x")
+            except OSError:
+                pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    return f"http://127.0.0.1:{listener.getsockname()[1]}/"
+
+
+def test_a_slow_drip_server_is_cut_at_the_deadline(monkeypatch):
+    import time
+
+    monkeypatch.setattr(fetch, "FETCH_DEADLINE_SECONDS", 2.0)
+    started = time.monotonic()
+    with pytest.raises(ToolError, match="took longer than 2 seconds"):
+        fetch.fetch_page(None, _drip_server(0.5))
+    assert time.monotonic() - started < 5
+
+
+def test_the_deadline_ends_a_read_that_is_waiting_for_the_next_chunk(monkeypatch):
+    import time
+
+    monkeypatch.setattr(fetch, "FETCH_DEADLINE_SECONDS", 1.0)
+    monkeypatch.setattr(fetch, "READ_TIMEOUT_SECONDS", 5.0)
+    started = time.monotonic()
+    with pytest.raises(ToolError, match="took longer"):
+        fetch.fetch_page(None, _drip_server(2.5))
+    assert time.monotonic() - started < 2.0  # not at the 2.5 s the next byte would take
+
+
+def test_a_huge_flat_page_is_cut_before_conversion_and_stays_fast(site):
+    import time
+
+    body = b"<html><body>" + b"<p>word word word word.</p>" * 80000 + b"</body></html>"
+    assert len(body) > 2 * fetch.MAX_HTML_CHARS
+    site.add("/huge", body)
+    for mode in ("main", "full"):
+        started = time.monotonic()
+        result = read(site, "/huge", mode=mode)
+        assert time.monotonic() - started < 20  # generous: about 3 s here
+        assert "very large" in result["note"]
+
+
+def test_a_delayed_meta_refresh_is_not_followed(site):
+    site.add("/news", page("article.html").replace(b"<head>", b'<head><meta http-equiv="refresh" content="1800; url=/logout">'))
+    site.add("/logout", b"<html><body>signed out</body></html>")
+    result = read(site, "/news")
+    assert result["url"] == site.base + "/news" and "/logout" not in site.hits
+
+
+@pytest.mark.parametrize("target", ["javascript:alert(1)", "mailto:a@example.com", "http://exa mple.com/x", "ftp://example.com/"])
+def test_an_unusable_meta_refresh_target_keeps_the_page(site, target):
+    site.add("/p", page("article.html").replace(b"<head>", f'<head><meta http-equiv="refresh" content="0; url={target}">'.encode()))
+    result = read(site, "/p")
+    assert result["url"] == site.base + "/p" and result["title"] == "Rivers of the North"
+
+
+def test_a_meta_refresh_to_the_same_page_is_ignored(site):
+    site.add("/p", page("article.html").replace(b"<head>", b'<head><meta http-equiv="refresh" content="0; url=/p">'))
+    assert read(site, "/p")["title"] == "Rivers of the North"
+    assert site.hits == ["/p"]
+
+
+def test_no_meta_refresh_is_looked_for_in_plain_text(site):
+    site.add("/t", b'<meta http-equiv="refresh" content="0; url=/article"> some text', ctype="text/plain")
+    site.add("/article", page("article.html"))
+    assert read(site, "/t")["url"] == site.base + "/t"
+
+
+def test_a_redirect_without_location_is_an_error(site):
+    site.add("/r", b"<p>body</p>", status=302)
+    with pytest.raises(ToolError, match="without saying where"):
+        read(site, "/r")
 
 
 # ---- fetch-page-js: the page-to-text logic ----
@@ -324,3 +475,145 @@ def test_fetch_page_has_no_system_packages():
 
     data = yaml.safe_load((SERVICES / "fetch-page" / "1.1.0" / "definition.yaml").read_text(encoding="utf-8"))
     assert data["packages"] == []
+
+
+# ---- fetch-page-js: the whole tool, with a fake Playwright (no Chromium) ----
+
+class FakePlaywrightError(Exception):
+    pass
+
+
+class FakePage:
+    def __init__(self, spec):
+        self.spec = spec
+        self.url = spec.get("final_url", "https://example.org/final")
+        self.main_frame = object()
+        self.handlers = {}
+        self.content_calls = 0
+
+    def route(self, *args):
+        pass
+
+    def on(self, event, handler):
+        self.handlers[event] = handler
+
+    def goto(self, url, **kwargs):
+        spec = self.spec
+        if "response_event" in spec:
+            status = spec["response_event"]
+            request = type("R", (), {"is_navigation_request": lambda self: True})()
+            self.handlers["response"](type("Resp", (), {"status": status, "url": self.url, "request": request, "frame": self.main_frame})())
+        if "goto_error" in spec:
+            raise FakePlaywrightError(spec["goto_error"])
+        return type("Resp", (), {"status": spec.get("status", 200), "headers": {"content-type": spec.get("ctype", "text/html")}})()
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def evaluate(self, script):
+        if "evaluate_error" in self.spec:
+            raise FakePlaywrightError(self.spec["evaluate_error"])
+        return self.spec.get("inner", "")
+
+    def content(self):
+        self.content_calls += 1
+        if "content_error" in self.spec:
+            raise FakePlaywrightError(self.spec["content_error"])
+        return self.spec.get("html", "")
+
+
+@pytest.fixture
+def browser(monkeypatch):
+    """Install a fake `playwright.sync_api`; returns a function that runs fetch_page_js on a page spec."""
+    import types
+
+    pages = []
+
+    class Browser:
+        def __init__(self, spec):
+            self.spec = spec
+
+        def new_context(self, **kwargs):
+            return self
+
+        def new_page(self):
+            pages.append(FakePage(self.spec))
+            return pages[-1]
+
+        def close(self):
+            pass
+
+    def run(spec, **kwargs):
+        class Playwright:
+            chromium = types.SimpleNamespace(launch=lambda **kw: Browser(spec))
+
+        class Manager:
+            def __enter__(self):
+                return Playwright()
+
+            def __exit__(self, *exc):
+                return False
+
+        module = types.ModuleType("playwright.sync_api")
+        module.Error = FakePlaywrightError
+        module.sync_playwright = Manager
+        monkeypatch.setitem(sys.modules, "playwright", types.ModuleType("playwright"))
+        monkeypatch.setitem(sys.modules, "playwright.sync_api", module)
+        return js.fetch_page_js(None, "https://example.org/start", wait=0, **kwargs)
+
+    run.pages = pages
+    return run
+
+
+ARTICLE = page("article.html").decode()
+ARTICLE_INNER = "Home World Sport\nRivers of the North\nBy Jane Doe\n" + "word " * 100
+
+
+def test_js_main_reads_page_content_and_returns_the_metadata(browser):
+    result = browser({"html": ARTICLE, "inner": ARTICLE_INNER})
+    assert browser.pages[0].content_calls == 1
+    assert result["mode"] == "main" and result["title"] == "Rivers of the North" and result["author"] == "Jane Doe"
+    assert result["status"] == 200 and result["final_url"] == "https://example.org/final"
+    assert "Sport" not in result["text"] and "Early settlement" in result["text"]
+
+
+def test_js_full_returns_inner_text_and_does_not_read_page_content(browser):
+    result = browser({"html": ARTICLE, "inner": ARTICLE_INNER}, mode="full")
+    assert browser.pages[0].content_calls == 0
+    assert result["mode"] == "full" and "Sport" in result["text"] and "title" not in result
+
+
+def test_js_main_falls_back_to_inner_text_with_the_note(browser):
+    result = browser({"html": "<html><body><p>Short.</p></body></html>", "inner": "Short. but the inner text is longer than that"})
+    assert result["mode"] == "full" and result["note"] == js.FALLBACK_NOTE
+
+
+def test_js_proxy_refusal_is_an_error(browser):
+    with pytest.raises(ToolError, match="network proxy answered"):
+        browser({"status": 403, "html": "<html><body>The destination is not a public address</body></html>", "inner": "The destination is not a public address"})
+
+
+def test_js_error_status_with_no_body_returns_empty_text_and_the_mode(browser):
+    result = browser({"goto_error": "net::ERR_HTTP_RESPONSE_CODE_FAILURE at https://example.org/", "response_event": 404})
+    assert result == {"text": "", "mode": "main", "final_url": "https://example.org/final", "status": 404}
+
+
+def test_js_a_page_with_no_text_is_an_error(browser):
+    with pytest.raises(ToolError, match="shows no text"):
+        browser({"html": "", "inner": ""})
+
+
+def test_js_a_failure_reading_the_page_is_an_error_the_model_can_read(browser):
+    with pytest.raises(ToolError, match="redirects in a loop"):
+        browser({"evaluate_error": "net::ERR_TOO_MANY_REDIRECTS", "inner": "x"})
+    with pytest.raises(ToolError, match="thread limit"):
+        browser({"html": ARTICLE, "inner": ARTICLE_INNER, "content_error": "Target crashed"})
+    with pytest.raises(ToolError, match="Could not load"):
+        browser({"html": ARTICLE, "inner": ARTICLE_INNER, "content_error": "Execution context was destroyed"})
+
+
+def test_js_a_huge_page_is_cut_before_extraction_with_a_note(browser):
+    html = "<html><body>" + "<p>word word word word.</p>" * 60000 + "</body></html>"
+    assert len(html) > js.MAX_HTML_CHARS
+    result = browser({"html": html, "inner": "word " * 500})
+    assert result["mode"] == "main" and "very large" in result["note"]

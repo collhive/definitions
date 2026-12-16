@@ -6,7 +6,10 @@ The call runs under the sandbox's proxy (proxychains, which catches Python's con
 here configures a proxy.
 """
 
+import codecs
 import re
+import socket
+import threading
 import time
 from typing import Literal
 from urllib.parse import urljoin, urlsplit
@@ -14,14 +17,20 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 import inscriptis
 import trafilatura
+from inscriptis.model.config import ParserConfig
 from collhive import ToolError, tool
 
 DEFAULT_MAX_CHARS = 20000
 MIN_MAX_CHARS = 1000
 MAX_MAX_CHARS = 100000
-TOTAL_BUDGET_SECONDS = 25.0  # the whole fetch, under the definition's call_timeout_seconds (30)
-CONNECT_TIMEOUT_SECONDS = 6.0
-READ_TIMEOUT_SECONDS = 10.0  # between two chunks of the body; the total budget still applies
+FETCH_DEADLINE_SECONDS = 15.0  # the whole download, enforced even against a server that sends a byte now and then
+CONNECT_TIMEOUT_SECONDS = 5.0
+READ_TIMEOUT_SECONDS = 5.0  # waiting for the headers, or for the next chunk of the body
+# Converting the page also takes time (up to about 6 s for 1 MB of HTML in the worst case measured), so the HTML handed
+# to the converters is capped; fetch + conversion then stays well under call_timeout_seconds (30).
+MAX_HTML_CHARS = 1_000_000
+MAX_META_REFRESH_DELAY_SECONDS = 5  # a refresh that waits longer than this is a "come back later", not a redirect
+LARGE_TABLE_OUTPUT_CHARS = 20_000_000  # second try for inscriptis when a table passes its default output limit
 MAX_REDIRECTS = 5  # HTTP redirects over the whole fetch
 MAX_META_REFRESHES = 1  # <meta http-equiv="refresh"> hops the tool follows itself
 MAX_BODY_BYTES = 5 * 1024 * 1024
@@ -32,7 +41,7 @@ SHORT_TEXT_CHARS = 100  # fewer non-whitespace characters than this suggests a p
 JS_PHRASES = ("enable javascript", "enable java script", "javascript is required", "javascript is disabled", "requires javascript", "turn on javascript", "javascript must be enabled")
 JS_NOTE = "This page may need JavaScript, which this tool does not run; the text above may be incomplete."
 META_REFRESH = re.compile(r"<meta\b[^>]*http-equiv\s*=\s*[\"']?refresh[\"']?[^>]*>", re.IGNORECASE)
-META_REFRESH_URL = re.compile(r"content\s*=\s*([\"'])\s*\d*\s*[;,]\s*(?:url\s*=\s*)?['\"]?([^\"'>]+?)['\"]?\s*\1", re.IGNORECASE)
+META_REFRESH_URL = re.compile(r"content\s*=\s*([\"'])\s*(\d*)(?:\.\d*)?\s*[;,]\s*(?:url\s*=\s*)?['\"]?([^\"'>]+?)['\"]?\s*\1", re.IGNORECASE)
 META_CHARSET = re.compile(rb"<meta[^>]+charset\s*=\s*[\"']?\s*([\w.:-]+)", re.IGNORECASE)
 CHARSET_PARAM = re.compile(r"charset\s*=\s*[\"']?([\w.:-]+)", re.IGNORECASE)
 META_SCAN_BYTES = 4096
@@ -103,7 +112,10 @@ def _read(html: str, mode: str, full_text) -> dict:
         main = _extract_main(html)
         if _size(main.get("text", "")) >= MAIN_MIN_CHARS:
             return {**main, "mode": "main"}
-        whole = _tidy(full_text())
+        try:
+            whole = _tidy(full_text())
+        except Exception:  # noqa: BLE001 - the whole page cannot be rendered: keep whatever main found
+            whole = ""
         if _size(whole) > _size(main.get("text", "")):
             return {"text": whole, "mode": "full", "note": FALLBACK_NOTE}
         if main:
@@ -114,41 +126,86 @@ def _read(html: str, mode: str, full_text) -> dict:
 
 
 def _meta_refresh_target(html: str, base_url: str) -> str | None:
-    """The address a `<meta http-equiv="refresh" content="N; url=...">` in the page's head points to."""
+    """The address a `<meta http-equiv="refresh" content="N; url=...">` in the page's head sends the reader to,
+    when N is at most MAX_META_REFRESH_DELAY_SECONDS and the target is a web address other than this page."""
     for tag in META_REFRESH.findall(html[:20000]):
         found = META_REFRESH_URL.search(tag)
-        if found:
-            return urljoin(base_url, found.group(2).strip())
+        if not found or int(found.group(2) or 0) > MAX_META_REFRESH_DELAY_SECONDS:
+            continue
+        target = urljoin(base_url, found.group(3).strip())
+        try:
+            _check_url(target)
+        except ToolError:
+            continue  # javascript:, mailto:, a malformed address: keep the page that was fetched
+        return None if target == base_url else target
     return None
+
+
+def _usable_charset(name: str) -> str | None:
+    """The Python codec for a declared charset name, only when it is a real text encoding (not idna, punycode,
+    undefined, base64, hex, rot13 and the like, which Python also knows by name)."""
+    name = name.strip().strip("\"'")
+    try:
+        info = codecs.lookup(name)
+    except (LookupError, ValueError):
+        return None
+    if not getattr(info, "_is_text_encoding", True) or info.name in ("idna", "punycode", "undefined"):
+        return None
+    return name
 
 
 def _decode(body: bytes, content_type: str) -> str:
     """Decode with the charset the server declares, else the one the page declares, else UTF-8."""
-    declared = CHARSET_PARAM.search(content_type)
-    if not declared:
-        declared = META_CHARSET.search(body[:META_SCAN_BYTES])
-    names = []
-    if declared:
-        names.append(declared.group(1) if isinstance(declared.group(1), str) else declared.group(1).decode("ascii", "replace"))
-    names.append("utf-8")
-    for name in names:
-        try:
-            return body.decode(name.strip(), "replace")
-        except LookupError:
-            continue
+    declared = []
+    header = CHARSET_PARAM.search(content_type)
+    if header:
+        declared.append(header.group(1))
+    meta = META_CHARSET.search(body[:META_SCAN_BYTES])
+    if meta:
+        declared.append(meta.group(1).decode("ascii", "replace"))
+    for name in declared:
+        usable = _usable_charset(name)
+        if usable:
+            try:
+                return body.decode(usable, "replace")
+            except (LookupError, UnicodeError, ValueError):
+                continue
     return body.decode("utf-8", "replace")
 
 
-def _get(client: httpx.Client, url: str, deadline: float, redirects_left: int) -> tuple[str, str, bytes, str, int]:
+def _full_text(html: str) -> str:
+    """The whole page as text (inscriptis). A table too big for its default output limit gets one more try
+    with a much larger limit; a page that still cannot be rendered is an error the model can read."""
+    try:
+        return inscriptis.get_text(html)
+    except ValueError:  # inscriptis' TableOutputLimitError
+        pass
+    try:
+        return inscriptis.get_text(html, ParserConfig(max_table_output_size=LARGE_TABLE_OUTPUT_CHARS))
+    except ValueError:
+        raise ToolError("This page has a table too large to render as text.") from None
+
+
+def _too_slow(url: str) -> ToolError:
+    return ToolError(f"Fetching {url} took longer than {FETCH_DEADLINE_SECONDS:g} seconds.")
+
+
+def _get(client: httpx.Client, url: str, deadline: float, redirects_left: int) -> tuple[str, str, bytes, bool, int]:
     """GET one address, following HTTP redirects by hand (each hop is checked like the first address).
+    The download ends at `deadline` even when the server keeps sending a byte now and then: a timer shuts the
+    connection down, so the read stops instead of waiting for the next chunk.
     Returns (final url, content type, body, whether the body was cut at the size cap, redirects left)."""
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise ToolError(f"Fetching {url} took longer than {TOTAL_BUDGET_SECONDS:g} seconds.")
+            raise _too_slow(url)
+        expired = threading.Event()
+        timer = None
         try:
             with client.stream("GET", url, timeout=httpx.Timeout(min(READ_TIMEOUT_SECONDS, remaining), connect=min(CONNECT_TIMEOUT_SECONDS, remaining))) as response:
-                if response.is_redirect and response.headers.get("location"):
+                if response.is_redirect:
+                    if not response.headers.get("location"):
+                        raise ToolError(f"The page at {url} answered HTTP {response.status_code} without saying where to go.")
                     if redirects_left <= 0:
                         raise ToolError(f"{url} redirects more than {MAX_REDIRECTS} times.")
                     redirects_left -= 1
@@ -160,6 +217,17 @@ def _get(client: httpx.Client, url: str, deadline: float, redirects_left: int) -
                 kind = content_type.split(";")[0].strip().lower()
                 if kind and kind not in ACCEPTED_TYPES:
                     raise ToolError(f"{url} is not a web page (content type {kind}); only HTML and text pages are read.")
+
+                def expire():
+                    expired.set()
+                    try:
+                        response.extensions["network_stream"].get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+                    except Exception:  # noqa: BLE001 - best effort; the read timeout is the backstop
+                        pass
+
+                timer = threading.Timer(max(deadline - time.monotonic(), 0.01), expire)
+                timer.daemon = True
+                timer.start()
                 chunks, size = [], 0
                 for chunk in response.iter_bytes():
                     chunks.append(chunk)
@@ -168,10 +236,12 @@ def _get(client: httpx.Client, url: str, deadline: float, redirects_left: int) -
                         chunks = [b"".join(chunks)[:MAX_BODY_BYTES]]
                         break
                     if time.monotonic() > deadline:
-                        raise ToolError(f"Fetching {url} took longer than {TOTAL_BUDGET_SECONDS:g} seconds.")
+                        raise _too_slow(url)
+                if expired.is_set():
+                    raise _too_slow(url)
                 return str(response.url), content_type, b"".join(chunks), size > MAX_BODY_BYTES, redirects_left
         except httpx.TimeoutException:
-            raise ToolError(f"Fetching {url} timed out (the site is slow or not answering).") from None
+            raise (_too_slow(url) if expired.is_set() else ToolError(f"Fetching {url} timed out (the site is slow or not answering).")) from None
         except httpx.TooManyRedirects:
             raise ToolError(f"{url} redirects in a loop.") from None
         except httpx.ConnectError as error:
@@ -179,7 +249,12 @@ def _get(client: httpx.Client, url: str, deadline: float, redirects_left: int) -
         except httpx.InvalidURL:
             raise ToolError("url is not a valid web address.") from None
         except httpx.HTTPError as error:
+            if expired.is_set():
+                raise _too_slow(url) from None
             raise ToolError(f"Could not fetch {url}: {type(error).__name__}: {str(error)[:150]}") from None
+        finally:
+            if timer:
+                timer.cancel()
 
 
 @tool(read_only=True)
@@ -203,22 +278,25 @@ def fetch_page(context, url: str, max_chars: int = DEFAULT_MAX_CHARS, mode: Lite
     if mode not in ("main", "full"):
         raise ToolError('mode must be "main" or "full".')
     limit = min(max(int(max_chars), MIN_MAX_CHARS), MAX_MAX_CHARS)
-    deadline = time.monotonic() + TOTAL_BUDGET_SECONDS
+    deadline = time.monotonic() + FETCH_DEADLINE_SECONDS
     redirects_left, refreshes_left = MAX_REDIRECTS, MAX_META_REFRESHES
-    with httpx.Client(headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1"}, follow_redirects=False, trust_env=True) as client:
+    with httpx.Client(headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1"}, follow_redirects=False, trust_env=False) as client:
         while True:
             final_url, content_type, body, cut, redirects_left = _get(client, url, deadline, redirects_left)
             html = _decode(body, content_type)
-            target = _meta_refresh_target(html, final_url) if refreshes_left else None
+            plain = content_type.split(";")[0].strip().lower() == "text/plain"
+            target = _meta_refresh_target(html, final_url) if refreshes_left and not plain else None
             if target is None:
                 break
             refreshes_left -= 1
-            url = _check_url(target)
-    plain = content_type.split(";")[0].strip().lower() == "text/plain"
+            url = target
+    shortened = False
     if plain:
         page = {"text": _tidy(html), "mode": "full"}
     else:
-        page = _read(html, mode, lambda: inscriptis.get_text(html))
+        if len(html) > MAX_HTML_CHARS:
+            html, shortened = html[:MAX_HTML_CHARS], True
+        page = _read(html, mode, lambda: _full_text(html))
     text = page["text"]
     if not text:
         raise ToolError(f"The page at {final_url} had no text.")
@@ -231,6 +309,8 @@ def fetch_page(context, url: str, max_chars: int = DEFAULT_MAX_CHARS, mode: Lite
     if cuts:
         result["truncated"] = " ".join(cuts)
     notes = [page["note"]] if page.get("note") else []
+    if shortened:
+        notes.append(f"The page is very large: only its first {MAX_HTML_CHARS:,} characters of HTML were read, so text further down is missing.")
     if _size(text) < SHORT_TEXT_CHARS or any(p in text.lower() for p in JS_PHRASES):
         notes.append(JS_NOTE)
     if notes:

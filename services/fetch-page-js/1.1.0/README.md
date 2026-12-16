@@ -24,7 +24,7 @@ threads per call are not 64 and says it predates the setting.
 
 - `url`: an `http://` or `https://` address. Other schemes, addresses with a user name or password,
   and addresses without a host are refused before the browser starts.
-- `max_chars`: the most text to return, clamped to 1000-100000. Menus and banners count toward it, so use a larger value for long articles. A longer page is cut, and a
+- `max_chars`: the most text to return, clamped to 1000-100000. In `full` mode menus and banners count toward it, so use a larger value for long articles (`main` leaves them out). A longer page is cut, and a
   `[Cut: ...]` line after the text says how much was shown and how to read more.
 - `wait`: extra seconds to wait after the page has loaded, for content that appears late (0-10, default 1).
 - `mode`: the same as in `fetch-page`.
@@ -37,10 +37,16 @@ threads per call are not 64 and says it predates the setting.
   - **Fallback:** when `main` finds fewer than 200 non-whitespace characters of main text (the
     constant `MAIN_MIN_CHARS`), the tool returns the `full` text and adds a `note` saying so. The
     `main` logic is the same code as in `fetch-page` (a test checks the two copies are identical).
-- Returns `{"text", "final_url", "status", "mode"}` (`mode` is the one actually used), plus `title`,
-  `author`, `date` when found and a `note` after a fallback: the text of the rendered page, the address after
-  redirects, and the HTTP status of the page itself. An HTTP error page comes back as its text with
-  its status (empty text for an error status with no body).
+- Returns `{"text", "final_url", "status", "mode"}`: the text, the address after redirects, the HTTP
+  status of the page itself and the mode actually used; plus `title`, `author`, `date` when `main`
+  found them, and a `note` after a fallback or when the HTML was cut. A text cut by `max_chars` ends
+  with a `[Cut: ...]` line. An HTTP error page comes back as its text with its status (empty text
+  for an error status with no body).
+- Same as `fetch-page`: `mode`, the fallback and its note, and `title`, `author`, `date`. Different:
+  `fetch-page` returns `url` (not `final_url`), no `status`, and reports a cut in `truncated`; it
+  turns an error status into an error and never returns the page's text for one.
+- Only the first 1,000,000 characters of the page's HTML are given to trafilatura; the `note` says
+  when the rest was left out (`full` is unaffected).
 - Errors the model can read: a bad address, a page that took too long to load (25 seconds), a host
   name that does not exist, a connection that was refused, a TLS error, a redirect loop, a file
   download or any content that is not HTML or text (PDFs, images), and a page that shows no text.
