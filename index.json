@@ -250,18 +250,18 @@
           "files": [
             {
               "path": "definition.yaml",
-              "sha256": "b845549cc85df8bb7f152f4791a52fb89ed8884de78f591c3e7b04957279bbcd",
-              "size": 3258
+              "sha256": "4ab218ecfc9b1bf41d15af61449dd0cd698fc91d6c05cce9b23de86a8ce83def",
+              "size": 4706
             },
             {
               "path": "README.md",
-              "sha256": "936bdc0c799ce55d8b623d8d5433ab6fc5e081162008ad0b225284c27f200e17",
-              "size": 5994
+              "sha256": "466ab8a5ca4dd028a60c985cf6893991691fd260d41c2b39fc15056f1cc4339a",
+              "size": 7969
             },
             {
               "path": "service.py",
-              "sha256": "e1aac84bed701698e08c6d43bf8280a56086df996c37896df5032f382e6ad3a1",
-              "size": 9639
+              "sha256": "f891dbd81455f1190db6916b80f067a089bf70fe04d1adaf3b04d0bd743cdb1c",
+              "size": 11216
             }
           ],
           "path": "services/web-search/1.0.0",

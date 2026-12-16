@@ -22,7 +22,9 @@ MAX_MAX_RESULTS = 30
 MAX_QUERY_CHARS = 500
 MAX_SNIPPET_CHARS = 500
 MAX_TITLE_CHARS = 300
-LANGUAGE = re.compile(r"(?:all|auto|[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?)")
+MAX_ENGINES = 8  # engines named in one call; SearXNG starts a thread per engine and the daemon's memory is limited
+MAX_ERROR_CHARS = 200
+LANGUAGE = re.compile(r"(?:all|auto|[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})?)")
 
 
 def _get_json(path: str, params: dict | None = None):
@@ -42,13 +44,26 @@ def _get_json(path: str, params: dict | None = None):
     finally:
         connection.close()
     if response.status != 200:
-        raise ToolError(f"The search server answered with HTTP {response.status}.")
+        raise ToolError(f"The search server answered with HTTP {response.status}{_error_detail(body)}.")
     if len(body) > MAX_RESPONSE_BYTES:
         raise ToolError("The search server's answer is too large.")
     try:
         return json.loads(body)
     except ValueError as exc:
         raise ToolError("The search server did not return JSON.") from exc
+
+
+def _error_detail(body: bytes) -> str:
+    """The server's own explanation of an error, if its body has one: ": <text>" or an empty string."""
+    text = ""
+    try:
+        document = json.loads(body)
+        if isinstance(document, dict):
+            text = str(document.get("error") or document.get("message") or "")
+    except ValueError:
+        text = body[:MAX_ERROR_CHARS].decode("utf-8", "replace") if body[:1] not in (b"<", b"") else ""
+    text = " ".join(text.split())[:MAX_ERROR_CHARS]
+    return f": {text}" if text else ""
 
 
 def _engine_list() -> list[dict]:
@@ -85,6 +100,8 @@ def _resolve_engines(requested: str, available: list[dict]) -> list[dict]:
     if unknown:
         valid = ", ".join(sorted(e["name"] for e in available))
         raise ToolError(f"Unknown or disabled engine(s): {', '.join(unknown)}. Valid engines: {valid}.")
+    if len(chosen) > MAX_ENGINES:
+        raise ToolError(f"Name at most {MAX_ENGINES} engines in one call (got {len(chosen)}); or use categories instead.")
     if not chosen:
         raise ToolError("engines is empty; give engine names separated by commas, or leave it out.")
     return chosen
@@ -107,21 +124,34 @@ def _is_web_address(url) -> bool:
 
 
 def _shape_results(raw: dict, limit: int) -> list[dict]:
-    shaped = []
-    for item in raw.get("results") or []:
-        if not isinstance(item, dict) or not _is_web_address(item.get("url")):
-            continue
+    """The regular results, then the infoboxes (Wikipedia and Wikidata answer only with those), without repeated addresses."""
+    shaped, seen = [], set()
+
+    def add(title, url, snippet, engines, published):
+        if not _is_web_address(url) or url in seen or len(shaped) >= limit:
+            return
+        seen.add(url)
         entry = {
-            "title": _clip(item.get("title"), MAX_TITLE_CHARS) or item["url"],
-            "url": item["url"],
-            "snippet": _clip(item.get("content"), MAX_SNIPPET_CHARS),
-            "engines": [str(e) for e in item.get("engines") or []],
+            "title": _clip(title, MAX_TITLE_CHARS) or url,
+            "url": url,
+            "snippet": _clip(snippet, MAX_SNIPPET_CHARS),
+            "engines": [str(e) for e in engines or [] if e],
         }
-        if item.get("publishedDate"):
-            entry["published"] = str(item["publishedDate"])
+        if published:
+            entry["published"] = str(published)
         shaped.append(entry)
-        if len(shaped) >= limit:
-            break
+
+    for item in raw.get("results") or []:
+        if isinstance(item, dict):
+            add(item.get("title"), item.get("url"), item.get("content"), item.get("engines"), item.get("publishedDate"))
+    for box in raw.get("infoboxes") or []:
+        if not isinstance(box, dict):
+            continue
+        url = box.get("id")
+        if not _is_web_address(url):
+            urls = [u.get("url") for u in box.get("urls") or [] if isinstance(u, dict)]
+            url = next((u for u in urls if _is_web_address(u)), None)
+        add(box.get("infobox") or box.get("title"), url, box.get("content"), box.get("engines") or [box.get("engine")], None)
     return shaped
 
 
@@ -153,10 +183,10 @@ def web_search(
     Args:
         query: What to search for (up to 500 characters).
         max_results: The most results to return (1 to 30, default 10).
-        language: A language code such as "en" or "de", or "all"; leave out for the engines' default.
+        language: A language code such as "en", "de" or "en-US", or "all"; leave out for the engines' default.
         time_range: Only results from the last "day", "week", "month" or "year". Engines that cannot filter by date are skipped.
         categories: Which kind of engines to ask: "general" (default), "news", "science" or "it". Ignored when engines is given.
-        engines: Ask only these engines instead: names separated by commas, as list_search_engines shows them (for example "wikipedia,duckduckgo").
+        engines: Ask only these engines instead (at most 8): names separated by commas, as list_search_engines shows them (for example "wikipedia,duckduckgo").
     """
     query = (query or "").strip()
     if not query:
@@ -172,7 +202,7 @@ def web_search(
     if language:
         language = language.strip()
         if not LANGUAGE.fullmatch(language):
-            raise ToolError('language must be a code such as "en" or "de", or "all".')
+            raise ToolError('language must be a code such as "en", "de" or "en-US", or "all".')
         params["language"] = language
     if time_range:
         params["time_range"] = time_range

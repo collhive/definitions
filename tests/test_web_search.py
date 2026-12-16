@@ -1,18 +1,24 @@
 """Tests of services/web-search/1.0.0, with saved SearXNG answers and no internet.
 
 The tools are run against a small HTTP server on 127.0.0.1 in this process that plays SearXNG (saved
-/config and /search documents). The daemon's settings writer, which lives in definition.yaml, is run in
-a temporary directory with the exec of SearXNG replaced by a recorder.
+/config and /search documents). The daemon's launcher, which lives in definition.yaml, is run in a
+temporary directory with SearXNG replaced by stubs.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
+import logging
 import os
+import re
+import runpy
 import stat
+import subprocess
 import sys
 import threading
+import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -122,11 +128,17 @@ def test_bad_query(fake, bad):
     assert fake.requests == []
 
 
-@pytest.mark.parametrize("language", ["en US", "english-language-x", "e", "en/../x", "de&engines=x"])
+@pytest.mark.parametrize("language", ["en US", "english-language-x", "e", "en/../x", "de&engines=x", "en_US"])
 def test_bad_language(fake, language):
     with pytest.raises(ToolError, match="language"):
         svc.web_search(None, "python", language=language)
     assert fake.requests == []
+
+
+@pytest.mark.parametrize("language", ["en", "de", "en-US", "pt-BR", "all", "auto"])
+def test_good_language(fake, language):
+    svc.web_search(None, "python", language=language)
+    assert fake.searches()[0]["language"] == language
 
 
 def test_query_is_url_encoded(fake):
@@ -150,6 +162,20 @@ def test_disabled_engine_is_refused_and_not_listed(fake):
         svc.web_search(None, "python", engines="mojeek")
     assert "mojeek" in str(err.value).split("Valid engines:")[0]
     assert "mojeek" not in str(err.value).split("Valid engines:")[1]
+
+
+def test_repeated_engine_names_count_once(fake):
+    svc.web_search(None, "python", engines="wikipedia, Wikipedia,wikipedia")
+    assert fake.searches()[0]["engines"] == "wikipedia"
+
+
+def test_at_most_eight_engines(fake):
+    names = [e["name"] for e in fake.config["engines"] if e["enabled"]]
+    assert len(names) >= 9
+    svc.web_search(None, "python", engines=",".join(names[:8]))
+    with pytest.raises(ToolError, match="at most 8 engines"):
+        svc.web_search(None, "python", engines=",".join(names[:9]))
+    assert len(fake.searches()) == 1
 
 
 def test_empty_engines_list(fake):
@@ -238,6 +264,51 @@ def test_long_snippet_is_clipped_and_odd_items_skipped(fake):
     assert out["results"][1]["title"] == "https://b.example/"
 
 
+def test_repeated_addresses_are_listed_once(fake):
+    fake.search = {
+        "results": [
+            {"url": "https://a.example/", "title": "first", "engines": ["brave"]},
+            {"url": "https://a.example/", "title": "second", "engines": ["duckduckgo"]},
+            {"url": "https://b.example/", "title": "b", "engines": ["brave"]},
+        ],
+        "unresponsive_engines": [],
+    }
+    out = svc.web_search(None, "x")
+    assert [(r["url"], r["title"]) for r in out["results"]] == [("https://a.example/", "first"), ("https://b.example/", "b")]
+
+
+def test_infoboxes_become_results_after_the_regular_ones(fake):
+    # Wikipedia and Wikidata answer only with infoboxes
+    fake.search = _fixture("search_infoboxes.json")
+    out = svc.web_search(None, "python programming language", engines="wikipedia,wikidata")
+    (box,) = out["results"]
+    assert box["title"] == "Python (programming language)"
+    assert box["url"] == "https://en.wikipedia.org/wiki/Python_(programming_language)"
+    assert box["snippet"].startswith("Python is a high-level")
+    assert box["engines"] == ["wikipedia", "wikidata"]
+
+
+def test_infobox_order_dedup_and_fallback_address(fake):
+    fake.search = {
+        "results": [{"url": "https://a.example/", "title": "a", "engines": ["brave"]}],
+        "infoboxes": [
+            {"infobox": "A again", "id": "https://a.example/", "content": "dup", "engine": "wikipedia"},
+            {"infobox": "No id", "id": "not an address", "urls": [{"url": "ftp://x"}, {"url": "https://b.example/x"}], "content": "c", "engine": "wikidata"},
+            {"infobox": "Nothing usable", "id": None, "urls": []},
+            "junk",
+        ],
+        "unresponsive_engines": [],
+    }
+    out = svc.web_search(None, "x")
+    assert [(r["url"], r["engines"]) for r in out["results"]] == [("https://a.example/", ["brave"]), ("https://b.example/x", ["wikidata"])]
+    assert len(svc.web_search(None, "x", max_results=1)["results"]) == 1
+
+
+def test_infoboxes_alone_are_not_a_failure(fake):
+    fake.search = {"results": [], "infoboxes": [{"infobox": "T", "id": "https://t.example/", "content": "c", "engines": ["wikipedia"]}], "unresponsive_engines": [["duckduckgo", "x"], ["brave", "x"], ["wikipedia", "x"], ["wikidata", "x"]]}
+    assert len(svc.web_search(None, "x")["results"]) == 1
+
+
 def test_empty_results_are_not_an_error(fake):
     fake.search = _fixture("search_empty.json")
     assert svc.web_search(None, "zzzz") == {"query": "zzzz", "results": [], "unresponsive_engines": []}
@@ -254,6 +325,14 @@ def test_empty_with_some_engines_unresponsive_is_not_an_error(fake):
     fake.search = {"results": [], "unresponsive_engines": [["duckduckgo", "access denied"]]}
     out = svc.web_search(None, "python")  # brave and wikipedia answered with nothing
     assert out["results"] == [] and out["unresponsive_engines"] == [{"engine": "duckduckgo", "reason": "access denied"}]
+
+
+def test_time_range_only_counts_the_engines_that_were_asked(fake):
+    # wikipedia and wikidata cannot filter by date and are not asked; duckduckgo and brave are, and both failed
+    fake.search = {"results": [], "unresponsive_engines": [["duckduckgo", "access denied"], ["brave", "timeout"]]}
+    with pytest.raises(ToolError, match="No search engine answered"):
+        svc.web_search(None, "python", time_range="week")
+    assert fake.searches()[0]["time_range"] == "week"
 
 
 def test_no_engine_answered_for_a_named_engine(fake):
@@ -280,6 +359,13 @@ def test_http_error_and_bad_json(fake):
     fake.raw["/search"] = (429, b"too many requests")
     with pytest.raises(ToolError, match="HTTP 429"):
         svc.web_search(None, "python")
+    fake.raw["/search"] = (400, b'{"error": "invalid  language\\n code"}')
+    with pytest.raises(ToolError, match="HTTP 400: invalid language code"):
+        svc.web_search(None, "python")
+    fake.raw["/search"] = (500, b"<html>boom</html>")
+    with pytest.raises(ToolError) as err:
+        svc.web_search(None, "python")
+    assert str(err.value) == "The search server answered with HTTP 500."
     fake.raw["/search"] = (200, b"<html>not json</html>")
     with pytest.raises(ToolError, match="did not return JSON"):
         svc.web_search(None, "python")
@@ -319,7 +405,7 @@ def test_tool_decorators(fake):
     assert svc.list_search_engines.__collhive_tool__ == (True, False)
 
 
-# --- the daemon's settings writer ---
+# --- the daemon's launcher ---
 
 
 def _daemon():
@@ -328,60 +414,158 @@ def _daemon():
     return definition, daemon
 
 
-def _run_writer(tmp_path: Path, monkeypatch) -> tuple[dict, dict]:
-    """Run the daemon's inline Python with os.execv recorded, in `tmp_path` as TMPDIR; return (settings, exec call)."""
+class Launched:
+    """What the daemon's launcher did when run with SearXNG replaced by stubs."""
+
+    def __init__(self):
+        self.stack_sizes: list[int] = []
+        self.modules_run: list[str] = []
+        self.version_frozen = None
+        self.settings: dict = {}
+        self.settings_path = ""
+        self.stream = io.StringIO()
+        self.root_logger = logging.getLogger()
+
+
+def _launch(tmp_path: Path, monkeypatch, *, run=None, settings_edit=None) -> Launched:
+    """Run the daemon's command (the launcher in its env) in `tmp_path` as TMPDIR, with a PATH that has no git, with
+    `searx` and `runpy.run_module` replaced; `run` is called in place of SearXNG's server."""
     _, daemon = _daemon()
     assert daemon["command"][1] == "-c"
-    calls: list[tuple] = []
-    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    launched = Launched()
     for name, value in daemon["env"].items():  # the runner gives the daemon its env
         monkeypatch.setenv(name, value)
-    monkeypatch.setattr(os, "execv", lambda path, argv: calls.append((path, argv)))
+    if settings_edit:
+        monkeypatch.setenv("WEB_SEARCH_SETTINGS", json.dumps(settings_edit(json.loads(daemon["env"]["WEB_SEARCH_SETTINGS"]))))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("PATH", str(tmp_path / "no-git-here"))
     monkeypatch.delenv("SEARXNG_SETTINGS_PATH", raising=False)
-    exec(compile(daemon["command"][2], "<daemon>", "exec"), {"__name__": "__main__"})
-    path = tmp_path / "settings.yml"
-    assert os.environ["SEARXNG_SETTINGS_PATH"] == str(path)
-    (call,) = calls
-    return json.loads(path.read_text(encoding="utf-8")), {"call": call, "env_pythonpath": os.environ["PYTHONPATH"]}
+
+    def forbidden(*args, **kwargs):
+        raise FileNotFoundError("git")  # what a missing git does in the image
+
+    monkeypatch.setattr(subprocess, "run", forbidden)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    monkeypatch.setattr(subprocess, "check_output", forbidden)
+
+    # the stand-in for the logging set-up `import searx` does: one root handler writing to a buffer
+    handler = logging.StreamHandler(launched.stream)
+    handler.setFormatter(logging.Formatter("%(levelname)s:%(name)s: %(message)s"))
+    root = logging.getLogger()
+    saved_handlers = list(root.handlers)
+    root.handlers = [handler]
+    monkeypatch.setitem(sys.modules, "searx", types.ModuleType("searx"))
+    monkeypatch.delitem(sys.modules, "searx.version_frozen", raising=False)
+    real_stack_size = threading.stack_size
+    monkeypatch.setattr(threading, "stack_size", lambda size=0: launched.stack_sizes.append(size))
+
+    def run_module(name, *args, **kwargs):
+        launched.modules_run.append(name)
+        launched.version_frozen = sys.modules.get("searx.version_frozen")
+        launched.settings_path = os.environ["SEARXNG_SETTINGS_PATH"]
+        launched.settings = json.loads(Path(launched.settings_path).read_text(encoding="utf-8"))
+        launched.argv = list(sys.argv)
+        if run:
+            run()
+
+    monkeypatch.setattr(runpy, "run_module", run_module)
+    saved_argv = list(sys.argv)
+    try:
+        exec(compile(daemon["command"][2], "<daemon command>", "exec"), {"__name__": "__main__"})
+    finally:
+        root.handlers = saved_handlers
+        sys.argv = saved_argv
+        monkeypatch.setattr(threading, "stack_size", real_stack_size)
+    return launched
+
+
+def test_command_is_the_launcher_of_the_env(tmp_path, monkeypatch):
+    _, daemon = _daemon()
+    assert daemon["command"][0] == "/opt/collhive/python/bin/python3"
+    assert daemon["command"][1:] == ["-c", 'import os; exec(os.environ["WEB_SEARCH_LAUNCHER"])']
+    assert daemon["env"]["PYTHONPATH"] == "/opt/searxng"
+    launched = _launch(tmp_path, monkeypatch)
+    assert launched.modules_run == ["searx.webapp"]
+    assert launched.argv == ["searx.webapp"]
+
+
+def test_launcher_needs_no_git(tmp_path, monkeypatch):
+    # SearXNG's version module runs git unless searx.version_frozen exists, and git is not in the image
+    launched = _launch(tmp_path, monkeypatch)
+    frozen = launched.version_frozen
+    assert frozen is not None
+    for name in ("VERSION_STRING", "VERSION_TAG", "DOCKER_TAG", "GIT_URL", "GIT_BRANCH"):
+        assert isinstance(getattr(frozen, name), str) and getattr(frozen, name)
+
+
+def test_thread_stacks_are_small(tmp_path, monkeypatch):
+    launched = _launch(tmp_path, monkeypatch)
+    assert launched.stack_sizes == [1 << 20]  # SearXNG starts a thread per engine, and stacks count against the memory limit
 
 
 def test_settings_are_loopback_json_and_unlimited(tmp_path, monkeypatch):
-    settings, ran = _run_writer(tmp_path, monkeypatch)
+    settings = _launch(tmp_path, monkeypatch).settings
     server = settings["server"]
     assert server["bind_address"] == "127.0.0.1"
     assert server["port"] == 8888
     assert server["limiter"] is False
     assert server["public_instance"] is False
     assert server["image_proxy"] is False
-    assert "json" in settings["search"]["formats"]
+    assert settings["search"]["formats"] == ["json"]
     assert settings["general"]["debug"] is False
     assert settings["general"]["contact_url"].startswith("https://")
-    assert ran["env_pythonpath"] == "/opt/searxng"
-    _, argv = ran["call"]
-    assert argv[1:] == ["-m", "searx.webapp"]
+    assert settings["plugins"] == {}  # the tracker-url-remover plugin downloads its rules at startup, and nothing here needs a plugin
 
 
 def test_settings_file_is_private(tmp_path, monkeypatch):
-    _run_writer(tmp_path, monkeypatch)
-    assert stat.S_IMODE((tmp_path / "settings.yml").stat().st_mode) == 0o600
+    launched = _launch(tmp_path, monkeypatch)
+    assert launched.settings_path == str(tmp_path / "settings.yml")
+    assert stat.S_IMODE(Path(launched.settings_path).stat().st_mode) == 0o600
 
 
 def test_secret_key_is_fresh_each_start(tmp_path, monkeypatch):
-    first, _ = _run_writer(tmp_path, monkeypatch)
-    second, _ = _run_writer(tmp_path, monkeypatch)
-    keys = {first["server"]["secret_key"], second["server"]["secret_key"]}
+    keys = {_launch(tmp_path, monkeypatch).settings["server"]["secret_key"] for _ in range(2)}
     assert len(keys) == 2
     assert all(len(k) >= 32 and k != "ultrasecretkey" for k in keys)
 
 
+def test_settings_can_carry_proxies_later(tmp_path, monkeypatch):
+    # the launcher passes whatever the env settings hold on, so an outgoing proxy is a settings change only
+    launched = _launch(tmp_path, monkeypatch, settings_edit=lambda s: {**s, "outgoing": {**s["outgoing"], "proxies": {"all://": ["http://127.0.0.1:3128"]}}})
+    assert launched.settings["outgoing"]["proxies"] == {"all://": ["http://127.0.0.1:3128"]}
+
+
 def test_engine_allowlist_matches_the_documented_default(tmp_path, monkeypatch):
-    settings, _ = _run_writer(tmp_path, monkeypatch)
+    settings = _launch(tmp_path, monkeypatch).settings
     keep = settings["use_default_settings"]["engines"]["keep_only"]
     for name in ("duckduckgo", "brave", "wikipedia", "wikidata"):
         assert name in keep
-    # every engine the writer force-enables is in the allowlist
+    # every engine the settings force-enable is in the allowlist
     for override in settings["engines"]:
         assert override["name"] in keep and override["disabled"] is False
+
+
+def test_logs_do_not_carry_queries(tmp_path, monkeypatch):
+    # SearXNG logs the URL of a failed engine request, which holds the employee's query
+    def log_some():
+        logging.getLogger("searx.network.duckduckgo").warning("HTTP Request failed: GET https://duckduckgo.com/html/?q=SECRETWORD+second&kl=wt-wt")
+        try:
+            raise ValueError("bad answer from https://example.org/api?term=SECRETWORD second&x=1")
+        except ValueError:
+            logging.getLogger("searx.engines.example").exception("exception : failed")
+        logging.getLogger("searx.network.brave").warning("ConnectionError: the server has disconnected, retrying")
+
+    launched = _launch(tmp_path, monkeypatch, run=log_some)
+    text = launched.stream.getvalue()
+    assert "SECRETWORD" not in text and "second" not in text
+    assert "HTTP Request failed: GET https://duckduckgo.com/html/?" in text  # the engine and host stay, for diagnosis
+    assert "ValueError" in text and "https://example.org/api?" in text
+    assert "the server has disconnected" in text
+
+
+def test_logs_without_urls_are_kept_as_they_are(tmp_path, monkeypatch):
+    launched = _launch(tmp_path, monkeypatch, run=lambda: logging.getLogger("searx.x").error("engine %s took %.1f s (what? maybe)", "arxiv", 2.5))
+    assert "engine arxiv took 2.5 s (what? maybe)" in launched.stream.getvalue()
 
 
 # --- the definition ---
@@ -395,11 +579,26 @@ def test_definition_is_consistent_with_the_service(tmp_path, monkeypatch):
     assert daemon["ready"]["port"] == svc.SEARXNG_PORT == 8888
     assert daemon["ready"]["timeout_seconds"] >= 60
     assert all(len(token) <= 1024 for token in daemon["command"])  # CollHive's limit for one argv token
-    assert all(len(str(v)) <= 4096 for v in daemon["env"].values())
-    assert daemon["command"][0] == "/opt/collhive/python/bin/python3"
+    assert all(len(str(v)) <= 4096 for v in daemon["env"].values())  # and for one env value
     assert svc.REQUEST_TIMEOUT_SECONDS < definition["call_timeout_seconds"]
     (archive,) = definition["files"]
     assert archive["url"].startswith("https://github.com/searxng/searxng/archive/")
     assert len(archive["sha256"]) == 64 and archive["unpack"] is True and archive["path"] == "/opt/searxng"
-    assert all("==" in spec for spec in definition["pip_packages"])
     assert not (VERSION / "__pycache__").exists()
+
+
+def test_every_package_is_pinned_and_unique(tmp_path, monkeypatch):
+    definition, _ = _daemon()
+    specs = definition["pip_packages"]
+    assert all(re.fullmatch(r"[A-Za-z0-9._-]+==[0-9][A-Za-z0-9.+!_-]*", spec) for spec in specs)
+    names = [spec.split("==")[0].lower().replace("_", "-") for spec in specs]
+    assert len(names) == len(set(names)) and len(specs) <= 200
+    for needed in ("flask", "werkzeug", "click", "itsdangerous", "blinker", "markupsafe", "cffi", "pydantic", "rich", "lxml", "curl-cffi"):
+        assert needed in names
+
+
+def test_daemon_limits_cover_a_busy_server(tmp_path, monkeypatch):
+    _, daemon = _daemon()
+    # measured: 24 searches at once (6 in each of 4 categories) peaked at about 390 MiB of data and 122 threads
+    assert daemon["memory_mib"] >= 512
+    assert daemon["max_processes"] >= 128
