@@ -1,0 +1,46 @@
+{
+ "query": "python programming language",
+ "results": [],
+ "answers": [],
+ "corrections": [],
+ "infoboxes": [
+  {
+   "infobox": "Python (programming language)",
+   "id": "https://en.wikipedia.org/wiki/Python_(programming_language)",
+   "content": "Python is a high-level, general-purpose programming language that emphasizes code readability, simplicity, and ease-of-writing with the use of significant indentation, an extensive (\"batteries-included\") standard library, and garbage collection. Python supports multiple programming paradigms but wit",
+   "urls": [
+    {
+     "title": "Wikipedia",
+     "url": "https://en.wikipedia.org/wiki/Python_(programming_language)"
+    },
+    {
+     "title": "Official website",
+     "url": "https://www.python.org/",
+     "official": true
+    },
+    {
+     "title": "Source code repository url",
+     "url": "https://www.python.org/downloads/source/"
+    }
+   ],
+   "engine": "wikidata",
+   "url": null,
+   "template": "default.html",
+   "parsed_url": null,
+   "title": "",
+   "thumbnail": "",
+   "priority": "",
+   "engines": [
+    "wikipedia",
+    "wikidata"
+   ],
+   "positions": "",
+   "score": 0,
+   "category": "",
+   "publishedDate": null,
+   "iframe_src": null
+  }
+ ],
+ "suggestions": [],
+ "unresponsive_engines": []
+}

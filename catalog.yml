@@ -15,4 +15,5 @@ definitions:
   service/fetch-page: [web]
   service/fetch-page-js: [web]
   service/store: [memory]
+  service/web-search: [web]
   workspace/blender: [media]

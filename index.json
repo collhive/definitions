@@ -239,6 +239,42 @@
     },
     {
       "categories": [
+        "web"
+      ],
+      "id": "web-search",
+      "kind": "service",
+      "name": "Web search",
+      "summary": "Searches the web through a private SearXNG metasearch server that runs inside the service's container and asks a short list of public engines (DuckDuckGo, Brave, Wikipedia and others) on your behalf. No API key. It returns titles, addresses and snippets, never the pages themselves; use a page reader for those. Queries leave the container for the public engines through the egress proxy, and an engine may refuse or slow down an automated client.",
+      "versions": [
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "533ab882cad9917af63e93bd049a3caf5d7d00efd3192004b8e92e5495fb1f49",
+              "size": 5055
+            },
+            {
+              "path": "README.md",
+              "sha256": "0c8e602fa6b7e65bdf7dca1b47a66210ef2ba49f02e99bd6a142bd6c33383c8d",
+              "size": 8646
+            },
+            {
+              "path": "service.py",
+              "sha256": "f891dbd81455f1190db6916b80f067a089bf70fe04d1adaf3b04d0bd743cdb1c",
+              "size": 11216
+            }
+          ],
+          "path": "services/web-search/1.0.0",
+          "requires": {
+            "context_api": 3,
+            "definition_schema": 1
+          },
+          "version": "1.0.0"
+        }
+      ]
+    },
+    {
+      "categories": [
         "media"
       ],
       "id": "blender",

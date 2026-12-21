@@ -1,0 +1,199 @@
+{
+ "categories": [
+  "general",
+  "science",
+  "scientific publications",
+  "web",
+  "news",
+  "it",
+  "repos",
+  "packages",
+  "q&a",
+  "wikimedia"
+ ],
+ "engines": [
+  {
+   "name": "arxiv",
+   "categories": [
+    "science",
+    "scientific publications"
+   ],
+   "shortcut": "arx",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": true
+  },
+  {
+   "name": "wikipedia",
+   "categories": [
+    "general"
+   ],
+   "shortcut": "wp",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": false
+  },
+  {
+   "name": "crossref",
+   "categories": [
+    "science",
+    "scientific publications"
+   ],
+   "shortcut": "cr",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": true
+  },
+  {
+   "name": "wikidata",
+   "categories": [
+    "general"
+   ],
+   "shortcut": "wd",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": false
+  },
+  {
+   "name": "duckduckgo",
+   "categories": [
+    "general",
+    "web"
+   ],
+   "shortcut": "ddg",
+   "enabled": true,
+   "time_range_support": true,
+   "paging": true
+  },
+  {
+   "name": "duckduckgo news",
+   "categories": [
+    "news"
+   ],
+   "shortcut": "ddn",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": true
+  },
+  {
+   "name": "github",
+   "categories": [
+    "it",
+    "repos"
+   ],
+   "shortcut": "gh",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": false
+  },
+  {
+   "name": "hackernews",
+   "categories": [
+    "it"
+   ],
+   "shortcut": "hn",
+   "enabled": true,
+   "time_range_support": true,
+   "paging": true
+  },
+  {
+   "name": "mdn",
+   "categories": [
+    "it"
+   ],
+   "shortcut": "mdn",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": true
+  },
+  {
+   "name": "openalex",
+   "categories": [
+    "science",
+    "scientific publications"
+   ],
+   "shortcut": "oa",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": true
+  },
+  {
+   "name": "pubmed",
+   "categories": [
+    "science",
+    "scientific publications"
+   ],
+   "shortcut": "pub",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": false
+  },
+  {
+   "name": "pypi",
+   "categories": [
+    "it",
+    "packages"
+   ],
+   "shortcut": "pypi",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": false
+  },
+  {
+   "name": "stackoverflow",
+   "categories": [
+    "it",
+    "q&a"
+   ],
+   "shortcut": "st",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": true
+  },
+  {
+   "name": "wikinews",
+   "categories": [
+    "news",
+    "wikimedia"
+   ],
+   "shortcut": "wn",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": true
+  },
+  {
+   "name": "brave",
+   "categories": [
+    "general",
+    "web"
+   ],
+   "shortcut": "br",
+   "enabled": true,
+   "time_range_support": true,
+   "paging": true
+  },
+  {
+   "name": "brave.news",
+   "categories": [
+    "news"
+   ],
+   "shortcut": "brnews",
+   "enabled": true,
+   "time_range_support": false,
+   "paging": false
+  },
+  {
+   "name": "mojeek",
+   "categories": [
+    "general",
+    "web"
+   ],
+   "shortcut": "mjk",
+   "enabled": false,
+   "time_range_support": true,
+   "paging": true
+  }
+ ],
+ "instance_name": "CollHive web search",
+ "version": "1.0.0"
+}
