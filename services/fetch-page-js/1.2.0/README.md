@@ -13,8 +13,8 @@ descriptions tell the model to try the fast one first.
 This definition sets `call_nproc: 256` (the threads and processes one call may hold). Chromium needs
 about 130 per call; CollHive's default of 64 makes the browser fail to start (`pthread_create:
 Resource temporarily unavailable`). **Only a CollHive that has the `call_nproc` setting
-can import it.** The definition format has no minimum-version field, so an older CollHive refuses the file
-by name: its definition model forbids unknown fields, and it reports `call_nproc` as one. A CollHive
+can import it.** An older CollHive refuses the file
+by name (and one that predates the live view lists it as needing context API 4): its definition model forbids unknown fields, and it reports `call_nproc` as one. A CollHive
 that accepts it must also run an updated sandbox-runner: an older runner refuses a service whose
 threads per call are not 64 and says it predates the setting.
 
@@ -94,7 +94,7 @@ While a call runs the employee can watch it: the definition's `stream` block nam
 (`max_fps: 4`, `max_frame_bytes: 262144`), and the service sends
 
 - **Pictures of the page while it loads.** Chromium's screencast (Chrome DevTools Protocol, JPEG quality 55, scaled
-  to fit 800x600) gives a picture each time the page repaints; the service acknowledges each one, forwards at most
+  to fit 800x600) gives a picture for every 10th repaint (`everyNthFrame`, so Chromium does not JPEG-encode each one); the service acknowledges each one, forwards at most
   one in 0.3 s and drops one over the frame limit. This costs one small callback per repaint and a
   decode only for the pictures sent, instead of a screenshot on a timer, which would hold up the very page it is
   watching. Pictures are taken in the same calls that wait for the page (`goto`, the `wait`), so there is no thread.

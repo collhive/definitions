@@ -172,13 +172,13 @@
             },
             {
               "path": "README.md",
-              "sha256": "18cd512e3de44b9fe4ac3bf9a8e3e86de445477d88c55dd375b53418ab1bfcf8",
-              "size": 8611
+              "sha256": "eaafbff615f3a56a6bc67037fb2f20b7857240343dfbb6d0aa4599ef7c53178e",
+              "size": 8684
             },
             {
               "path": "service.py",
-              "sha256": "04a4abb91814de38e57c31c3cbdf04d2151845c02b1f1bfac97331657cf9d67f",
-              "size": 22588
+              "sha256": "5916fa14d008a29637f4b245c2cc90560da790fb18683da3777ad489ed29f6b9",
+              "size": 22749
             }
           ],
           "path": "services/fetch-page-js/1.2.0",
@@ -349,13 +349,13 @@
           "files": [
             {
               "path": "definition.yaml",
-              "sha256": "f3e533b09b4c22cc79783b347f9430080c256b5a3df89f1d5549859288e1377b",
-              "size": 27461
+              "sha256": "6da0db447b186239402cde0652a2329a60aaa329322d4e1acc87108d7299c2c1",
+              "size": 28643
             },
             {
               "path": "README.md",
-              "sha256": "1dead3379b988ebc3eb881da5332baf72b04b39fea92c4ff5ee2002315e657c0",
-              "size": 9026
+              "sha256": "e2a2dc66f6f33a1e3d30af93a17dea34bc77dd3536d87576409e5a1a5aff7368",
+              "size": 9461
             }
           ],
           "path": "workspaces/blender/1.2.0",

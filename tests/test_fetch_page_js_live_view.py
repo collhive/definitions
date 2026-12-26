@@ -107,6 +107,8 @@ class FakePage:
 
     def screenshot(self, **kw):
         self.screenshots.append(kw)
+        if self.spec.get("frame_during_screenshot") and self.cdp and self.cdp.handlers:
+            self.cdp.emit(1, JPEG + b"late")  # a repaint that arrives while the screenshot is taken
         if "screenshot_error" in self.spec:
             raise PlaywrightError("screenshot failed")
         return self.spec.get("final_jpeg", JPEG)
@@ -198,6 +200,16 @@ def test_the_final_picture_is_last_and_the_screencast_stops(run):
     assert cdp.sent[0] == "Page.startScreencast" and cdp.sent[-1] == "Page.stopScreencast" and cdp.detached
 
 
+def test_the_kept_final_frame_is_the_screenshot_under_a_real_rate(run, monkeypatch):
+    """The shim keeps one slot per kind: a final frame sent too soon after another, or followed by a late
+    screencast picture, would not be the one kept."""
+    monkeypatch.setattr(js, "FRAME_INTERVAL_SECONDS", 0.05)
+    final = JPEG + b"final"
+    context = RecordingContext(min_interval=0.05)
+    run({"frames_while_loading": 1, "frames_while_waiting": 1, "frame_during_screenshot": True, "final_jpeg": final}, context)
+    assert context.frames[-1] == final
+
+
 def test_the_screencast_stops_when_the_page_fails_to_load(run):
     context = RecordingContext()
     with pytest.raises(ToolError, match="took too long"):
@@ -274,3 +286,14 @@ def test_the_definition_declares_the_live_view():
     assert stream["tools"] == ["fetch_page_js"] and hasattr(js.fetch_page_js, "__collhive_tool__")
     assert set(stream["kinds"]) == {"video", "text"}
     assert js.FRAME_MAX_BYTES <= stream["max_frame_bytes"]
+
+
+def test_the_screencast_skips_repaints(run):
+    start = {}
+    original = FakeCdp.send
+    FakeCdp.send = lambda self, m, p=None: (start.update(p or {}) if m == "Page.startScreencast" else None, original(self, m, p))[1]
+    try:
+        run({}, RecordingContext())
+    finally:
+        FakeCdp.send = original
+    assert start["everyNthFrame"] > 1 and start["format"] == "jpeg"

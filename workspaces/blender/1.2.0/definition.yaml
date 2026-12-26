@@ -210,15 +210,16 @@ tools:
   - -I
   - -c
   - |-
-    import os, re, select, signal, subprocess, sys, time
+    import json, os, re, select, signal, subprocess, sys, time
     # Runs Blender (the arguments after this script) unchanged and mirrors what it prints to the live view
     # (collhive-stream). Blender's stdout, stderr and exit code pass through as they were; the live view is
     # best effort and never changes them. Without a live view (no COLLHIVE_STREAM) it only passes things on.
+    PICTURE = True  # blender_render only: send the finished render as a picture
     GAP = 0.5
     CH = os.environ.get("COLLHIVE_STREAM")
     KINDS = os.environ.get("COLLHIVE_STREAM_KINDS", "")
     WANT_TEXT = bool(CH) and (not KINDS or "text" in KINDS)
-    WANT_PICTURE = bool(CH) and (not KINDS or "frame" in KINDS or "video" in KINDS)
+    WANT_PICTURE = PICTURE and bool(CH) and (not KINDS or "frame" in KINDS or "video" in KINDS)
     try:
         LIMIT = int(os.environ.get("COLLHIVE_STREAM_MAX_FRAME_BYTES") or 524288)
     except ValueError:
@@ -248,6 +249,8 @@ tools:
             if elapsed:
                 out += " (" + elapsed + " elapsed" + (", " + left + " left" if left else "") + ")"
             return out
+        if line.startswith("BLENDER_RENDER ") or line.startswith("Blender quit"):
+            return None  # the raw result line and the closing banner say nothing to watch
         return line[:200]
     def picture(path):
         try:
@@ -255,7 +258,9 @@ tools:
             import io
             image = Image.open(path)
             image.draft("RGB", (1280, 720))
-            image = image.convert("RGB")
+            rgba = image.convert("RGBA")  # a transparent render goes over mid-grey, not black
+            image = Image.new("RGB", rgba.size, (128, 128, 128))
+            image.paste(rgba, mask=rgba.split()[-1])
             image.thumbnail((1280, 720))
             for quality in (82, 65, 50, 35, 25):
                 data = io.BytesIO()
@@ -332,9 +337,10 @@ tools:
                     buf = lines.pop()[-65536:]
                     for raw in lines:
                         text = raw.decode("utf-8", "replace")
-                        if text.startswith("BLENDER_RENDER "):
-                            rendered = text
                         said = describe(text)
+                        if PICTURE and text.startswith("BLENDER_RENDER "):
+                            rendered = text
+                            said = "Rendered " + os.path.basename(json.loads(text[15:])["file"])
                         if said:
                             pending = said
             except Exception:
@@ -347,7 +353,6 @@ tools:
     try:
         flush(True)
         if code == 0 and rendered and WANT_PICTURE:
-            import json
             picture(json.loads(rendered[len("BLENDER_RENDER "):])["file"])
     except Exception:
         pass
@@ -431,7 +436,9 @@ tools:
     rendered with blender_render; use this tool for animations (bpy.ops.render.render(animation=True), a
     long run that exec's 5-minute limit would cut) and for EEVEE, which needs about 2 GiB and about 80 s
     for its first render, so only a simple scene and an empty /work. /work and /tmp are memory-backed and
-    count against the 2 GiB: delete files you no longer need; exit code 137 means out of memory. Starting
+    count against the 2 GiB: delete files you no longer need; exit code 137 means out of memory. Blender's
+    output is buffered when it is not a terminal: print with print(..., flush=True) the lines that should
+    show up while the script runs. Starting
     Blender and the extensions takes about 10 s. The call can run up to an hour.
   input_schema:
     type: object
@@ -454,15 +461,16 @@ tools:
   - -I
   - -c
   - |-
-    import os, re, select, signal, subprocess, sys, time
+    import json, os, re, select, signal, subprocess, sys, time
     # Runs Blender (the arguments after this script) unchanged and mirrors what it prints to the live view
     # (collhive-stream). Blender's stdout, stderr and exit code pass through as they were; the live view is
     # best effort and never changes them. Without a live view (no COLLHIVE_STREAM) it only passes things on.
+    PICTURE = False  # blender_run_script: no picture
     GAP = 0.5
     CH = os.environ.get("COLLHIVE_STREAM")
     KINDS = os.environ.get("COLLHIVE_STREAM_KINDS", "")
     WANT_TEXT = bool(CH) and (not KINDS or "text" in KINDS)
-    WANT_PICTURE = bool(CH) and (not KINDS or "frame" in KINDS or "video" in KINDS)
+    WANT_PICTURE = PICTURE and bool(CH) and (not KINDS or "frame" in KINDS or "video" in KINDS)
     try:
         LIMIT = int(os.environ.get("COLLHIVE_STREAM_MAX_FRAME_BYTES") or 524288)
     except ValueError:
@@ -492,6 +500,8 @@ tools:
             if elapsed:
                 out += " (" + elapsed + " elapsed" + (", " + left + " left" if left else "") + ")"
             return out
+        if line.startswith("BLENDER_RENDER ") or line.startswith("Blender quit"):
+            return None  # the raw result line and the closing banner say nothing to watch
         return line[:200]
     def picture(path):
         try:
@@ -499,7 +509,9 @@ tools:
             import io
             image = Image.open(path)
             image.draft("RGB", (1280, 720))
-            image = image.convert("RGB")
+            rgba = image.convert("RGBA")  # a transparent render goes over mid-grey, not black
+            image = Image.new("RGB", rgba.size, (128, 128, 128))
+            image.paste(rgba, mask=rgba.split()[-1])
             image.thumbnail((1280, 720))
             for quality in (82, 65, 50, 35, 25):
                 data = io.BytesIO()
@@ -576,9 +588,10 @@ tools:
                     buf = lines.pop()[-65536:]
                     for raw in lines:
                         text = raw.decode("utf-8", "replace")
-                        if text.startswith("BLENDER_RENDER "):
-                            rendered = text
                         said = describe(text)
+                        if PICTURE and text.startswith("BLENDER_RENDER "):
+                            rendered = text
+                            said = "Rendered " + os.path.basename(json.loads(text[15:])["file"])
                         if said:
                             pending = said
             except Exception:
@@ -591,7 +604,6 @@ tools:
     try:
         flush(True)
         if code == 0 and rendered and WANT_PICTURE:
-            import json
             picture(json.loads(rendered[len("BLENDER_RENDER "):])["file"])
     except Exception:
         pass

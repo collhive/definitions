@@ -182,6 +182,7 @@ SCREENCAST_QUALITY = 55  # JPEG quality of the pictures taken while the page loa
 SCREENCAST_MAX_WIDTH = 800  # the picture is scaled to fit, the page's own aspect ratio kept
 SCREENCAST_MAX_HEIGHT = 600
 FINAL_QUALITY = 70
+SCREENCAST_EVERY_NTH = 10  # Chromium encodes every 10th repaint (a headless page repaints up to 60 a second): about 3 to 6 pictures a second
 
 
 def _streaming(context) -> bool:
@@ -235,7 +236,7 @@ class _LiveView:
             self.active = True
             self.cdp.send(
                 "Page.startScreencast",
-                {"format": "jpeg", "quality": SCREENCAST_QUALITY, "maxWidth": SCREENCAST_MAX_WIDTH, "maxHeight": SCREENCAST_MAX_HEIGHT, "everyNthFrame": 1},
+                {"format": "jpeg", "quality": SCREENCAST_QUALITY, "maxWidth": SCREENCAST_MAX_WIDTH, "maxHeight": SCREENCAST_MAX_HEIGHT, "everyNthFrame": SCREENCAST_EVERY_NTH},
             )
         except Exception:  # noqa: BLE001 - no pictures while loading; the final one is still tried
             self.active = False

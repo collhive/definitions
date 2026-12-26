@@ -6,6 +6,9 @@ and `@tool(read_only=..., destructive=...)`), `forget_user` and `ToolError`.
 """
 
 
+import time  # noqa: E402  (for RecordingContext's rate)
+
+
 class ToolError(Exception):
     """A failure the model should see and may act on."""
 
@@ -32,11 +35,13 @@ class RecordingContext:
     would have been sent is kept in `frames` and `texts`; what the shim would drop is kept in `dropped`.
     """
 
-    def __init__(self, streaming=True, max_frame_bytes=524288):
+    def __init__(self, streaming=True, max_frame_bytes=524288, min_interval=0.0):
         self.frames: list[bytes] = []
         self.texts: list[str] = []
         self.dropped: list[str] = []
         self.max_frame_bytes = max_frame_bytes
+        self.min_interval = min_interval  # 1 / max_fps: a frame sooner than this after the last kept one is dropped
+        self._last_frame = float("-inf")
         self._stream = type("Stream", (), {"enabled": streaming})()
 
     def stream_frame(self, data):
@@ -46,7 +51,10 @@ class RecordingContext:
             self.dropped.append("not a JPEG")
         elif len(data) > self.max_frame_bytes:
             self.dropped.append("too large")
+        elif time.monotonic() - self._last_frame < self.min_interval:
+            self.dropped.append("over the rate")
         else:
+            self._last_frame = time.monotonic()
             self.frames.append(bytes(data))
 
     def stream_text(self, text):

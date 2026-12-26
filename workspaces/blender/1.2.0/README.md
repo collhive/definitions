@@ -91,16 +91,16 @@ an older CollHive says it needs a newer version). An admin can switch it off per
 - **Status lines**, at most two a second, newest first: Cycles' own progress line, for example
   `Frame 1: Sample 3/32 (00:01.20 elapsed, 00:09.80 left)`, with the phase it is in
   (`Updating Scene`, `Loading render kernels`, `Denoising`, ...). For `blender_run_script`, every line the
-  script prints. The last line is always announced.
+  script prints (Blender buffers its output when it is not a terminal, so a script should `print(..., flush=True)` the lines meant to show while it runs; `blender_run_script`'s description says so). The raw `BLENDER_RENDER {...}` line and `Blender quit` are not shown as status; after a render the last line is `Rendered <file>`. The last line is always announced.
 - **Pictures.** The finished render is sent as a JPEG (the `file` of the `BLENDER_RENDER` line, scaled to fit 1280x720
-  and shrunk until it is under the call's frame limit) with `collhive-stream frame`, so the last picture kept
+  and shrunk until it is under the call's frame limit) with `collhive-stream frame` (a transparent render is composited over mid-grey first), so the last picture kept
   with the answer is the render. `.exr` renders, which a picture library cannot read, send none.
   **Previews while the render builds up are not sent**, because headless Blender gives no cheap way to get them:
   Cycles reports no sample or tile callback to Python in background mode (`bpy.app.handlers` has
   `render_pre`, `render_post`, `render_stats` and the like, none that hands over the partial image), reading
   the "Render Result" image from another thread while Cycles writes it is not safe, and the one
   dependable way, rendering again at growing sample counts, costs at least twice the CPU time on a sandbox
-  with one CPU. `blender_run_script` sends no picture (what a script produces is its own business).
+  with one CPU. `blender_run_script` sends no picture (the wrapper only looks for `BLENDER_RENDER` in `blender_render`; what a script produces is its own business).
 - **Not verified.** This definition was tested against a fake Blender that prints Cycles-style progress
   lines (`tests/test_blender_live_view.py`), not against Blender 5.2.3 itself. The progress parser follows the
   format `Fra:1 Mem:... | Time:... | Remaining:... | ... | Sample 3/32`; a line in another shape is shown as it is
