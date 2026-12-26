@@ -162,6 +162,31 @@
             "definition_schema": 1
           },
           "version": "1.1.0"
+        },
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "8597c51f814e66a35e99916db882d080faa43b4ed313e1e1c095dd4343c30243",
+              "size": 815
+            },
+            {
+              "path": "README.md",
+              "sha256": "eaafbff615f3a56a6bc67037fb2f20b7857240343dfbb6d0aa4599ef7c53178e",
+              "size": 8684
+            },
+            {
+              "path": "service.py",
+              "sha256": "5916fa14d008a29637f4b245c2cc90560da790fb18683da3777ad489ed29f6b9",
+              "size": 22749
+            }
+          ],
+          "path": "services/fetch-page-js/1.2.0",
+          "requires": {
+            "context_api": 4,
+            "definition_schema": 1
+          },
+          "version": "1.2.0"
         }
       ]
     },
@@ -319,6 +344,25 @@
             "definition_schema": 1
           },
           "version": "1.1.0"
+        },
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "6da0db447b186239402cde0652a2329a60aaa329322d4e1acc87108d7299c2c1",
+              "size": 28643
+            },
+            {
+              "path": "README.md",
+              "sha256": "e2a2dc66f6f33a1e3d30af93a17dea34bc77dd3536d87576409e5a1a5aff7368",
+              "size": 9461
+            }
+          ],
+          "path": "workspaces/blender/1.2.0",
+          "requires": {
+            "definition_schema": 2
+          },
+          "version": "1.2.0"
         }
       ]
     }
