@@ -1,0 +1,32 @@
+kind: service
+id: fetch-page-js
+name: Web page reader (with JavaScript)
+description: Fetches a public web page in headless Chromium, runs its JavaScript and returns the text the page
+  shows. It is slower than the text-browser reader (about 6 seconds a page) and needs a larger sandbox. It reaches
+  any public website on ports 80 and 443, sends only the page address, and holds no credentials.
+version: 1.2.0
+requires:
+  definition_schema: 1
+  context_api: 4
+runtime: python
+entry: service.py
+packages:
+- chromium
+pip_packages:
+- playwright==1.64.1
+- trafilatura==2.4.0
+npm_packages: []
+network_access: public_web
+auth_type: none
+call_timeout_seconds: 60
+max_concurrent_calls: 2
+memory_mib: 2048
+call_nproc: 256
+stream:
+  tools:
+  - fetch_page_js
+  kinds:
+  - video
+  - text
+  max_fps: 4
+  max_frame_bytes: 262144

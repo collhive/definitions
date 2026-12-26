@@ -33,7 +33,7 @@
       "description": "What the importing CollHive must support.",
       "properties": {
         "definition_schema": {
-          "description": "The definition format version. This CollHive reads 1.",
+          "description": "The definition format version. A service reads 1; a workspace reads 1, and 2 when a tool has a live view.",
           "minimum": 1,
           "title": "Definition Schema",
           "type": "integer"
@@ -106,6 +106,12 @@
         "destructive": {
           "default": false,
           "title": "Destructive",
+          "type": "boolean"
+        },
+        "live_view": {
+          "default": false,
+          "description": "The tool shows the employee a live view (JPEG frames and status lines it sends while it runs). Off by default; limited by the environment's stream_max_fps and stream_max_frame_bytes.",
+          "title": "Live View",
           "type": "boolean"
         }
       },
@@ -633,6 +639,18 @@
           "description": "Long-running processes (at most 4) started with the service's container and kept up between calls; the service's calls reach them on localhost. Each is shared by every employee. Needs requires.context_api 3. Absent: none; when a record is updated from a newer version, absent leaves the record's own setting.",
           "title": "Daemons"
         },
+        "stream": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceStreamBlock"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A live view: the tools that stream JPEG frames and status lines to the chat while they run, with the limits. Needs requires.context_api 4. With daemons it needs daemon_safe: true. Absent: none; when a record is updated from a newer version, absent leaves the record's own setting."
+        },
         "secrets": {
           "default": [],
           "description": "The names of the secrets the code reads. Never their values.",
@@ -677,6 +695,65 @@
       },
       "title": "ServiceStorageDefinition",
       "type": "object"
+    },
+    "ServiceStreamBlock": {
+      "additionalProperties": false,
+      "description": "A definition's whole ``stream`` block.",
+      "properties": {
+        "tools": {
+          "default": [],
+          "description": "The tools that stream; omitted or empty = none.",
+          "items": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          "maxItems": 64,
+          "title": "Tools",
+          "type": "array"
+        },
+        "kinds": {
+          "description": "What may be streamed: video (JPEG frames) and text (a short status line).",
+          "items": {
+            "$ref": "#/$defs/StreamKind"
+          },
+          "minItems": 1,
+          "title": "Kinds",
+          "type": "array"
+        },
+        "max_fps": {
+          "default": 10,
+          "description": "Frames per second a tool may send.",
+          "maximum": 30,
+          "minimum": 1,
+          "title": "Max Fps",
+          "type": "integer"
+        },
+        "max_frame_bytes": {
+          "default": 524288,
+          "description": "The most bytes one frame may hold.",
+          "maximum": 2097152,
+          "minimum": 16384,
+          "title": "Max Frame Bytes",
+          "type": "integer"
+        },
+        "daemon_safe": {
+          "default": false,
+          "description": "The statement that no daemon of the service produces what is streamed (a daemon is shared by every employee). Required true when the service also declares daemons.",
+          "title": "Daemon Safe",
+          "type": "boolean"
+        }
+      },
+      "title": "ServiceStreamBlock",
+      "type": "object"
+    },
+    "StreamKind": {
+      "description": "What a live view may carry (a definition's ``stream.kinds``): ``video`` is JPEG frames\n(MJPEG), ``text`` a short status line. A closed set.",
+      "enum": [
+        "video",
+        "text"
+      ],
+      "title": "StreamKind",
+      "type": "string"
     },
     "WorkspaceDefinition": {
       "additionalProperties": false,
@@ -850,6 +927,18 @@
           "default": "none",
           "description": "The GPU one sandbox asks for: none (the default), any (whichever is free), nvidia, amd or intel. Runs only on a runner dedicated to GPU sandboxes that reports a matching GPU; importing onto any other is refused. One GPU per session."
         },
+        "stream": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkspaceStreamDefinition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The rate and frame-size limits of the tools with `live_view: true`. Needs requires.definition_schema 2. Absent: the defaults; when a record is updated from a newer version, absent leaves the record's own limits."
+        },
         "tools": {
           "default": [],
           "items": {
@@ -867,6 +956,30 @@
         "kind"
       ],
       "title": "WorkspaceDefinition",
+      "type": "object"
+    },
+    "WorkspaceStreamDefinition": {
+      "additionalProperties": false,
+      "description": "The limits of a workspace's tools that have a live view (``live_view: true`` on a tool).\nNeeds ``requires.definition_schema`` 2.",
+      "properties": {
+        "max_fps": {
+          "default": 10,
+          "description": "Frames per second a tool may send.",
+          "maximum": 30,
+          "minimum": 1,
+          "title": "Max Fps",
+          "type": "integer"
+        },
+        "max_frame_bytes": {
+          "default": 524288,
+          "description": "The most bytes one frame may hold.",
+          "maximum": 2097152,
+          "minimum": 16384,
+          "title": "Max Frame Bytes",
+          "type": "integer"
+        }
+      },
+      "title": "WorkspaceStreamDefinition",
       "type": "object"
     }
   },
