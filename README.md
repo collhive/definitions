@@ -48,7 +48,7 @@ from an internal web server and add that URL as a source.
 - A version is a folder named by a semantic version (`1.0.0`).
 - **A released version is immutable.** Never edit the files of a version folder once it is merged: a
   change is a new version folder. `id` and `version` inside `definition.yaml` must match the folders.
-- A definition that uses a newer CollHive feature (for example `storage`) declares the context API that introduced it in `requires.context_api` (2 for `storage` and the `forget_user` hook, 3 for `daemons` and a service's build-time `files`, 4 for the live view: a `stream` block), so older CollHives list it as needing an update.
+- A definition that uses a newer CollHive feature (for example `storage`) declares the context API that introduced it in `requires.context_api` (2 for `storage` and the `forget_user` hook, 3 for `daemons` and a service's build-time `files`, 4 for the live view: a `stream` block, 5 for the public `context.streaming` flag; code that reads it may still declare 4 if it falls back when the flag is missing, as `fetch-page-js` 1.3.0 does), so older CollHives list it as needing an update.
 - A workspace that streams (a tool with `live_view: true`, or a `stream` block) declares `requires.definition_schema: 2` instead, which only a CollHive with the live view reads (context API 4 is what introduced the live view for services).
 - `index.json` pins each version by its path and the sha256 and size of every file.
 
