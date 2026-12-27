@@ -30,7 +30,7 @@ class RecordingContext:
     """A stand-in for the `context` a tool receives, with the live view (context API 4) recorded.
 
     `streaming=False` is a call with no live view: like the real shim, `stream_frame` and `stream_text`
-    then do nothing, and `_stream.enabled` is false. With it on, the same checks as the shim's own are
+    then do nothing, and `streaming` (and the private `_stream.enabled`) is false. With it on, the same checks as the shim's own are
     applied (a frame must be a JPEG and within `max_frame_bytes`; a rate is not simulated), and what
     would have been sent is kept in `frames` and `texts`; what the shim would drop is kept in `dropped`.
     """
@@ -42,7 +42,8 @@ class RecordingContext:
         self.max_frame_bytes = max_frame_bytes
         self.min_interval = min_interval  # 1 / max_fps: a frame sooner than this after the last kept one is dropped
         self._last_frame = float("-inf")
-        self._stream = type("Stream", (), {"enabled": streaming})()
+        self._stream = type("Stream", (), {"enabled": streaming})()  # the private flag, which 1.2.0 of fetch-page-js reads
+        self.streaming = streaming  # the public, read-only flag (context API 5); `del context.streaming` is a CollHive that predates it
 
     def stream_frame(self, data):
         if not self._stream.enabled:
