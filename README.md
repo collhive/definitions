@@ -20,6 +20,7 @@ A definition is a folder:
 ```
 workspaces/<id>/<version>/definition.yaml
 services/<id>/<version>/definition.yaml, the entry file (e.g. service.py), README.md
+either of them: helpers/<path>   (optional helper files, see below)
 ```
 
 `schema/definition.v1.json` is the JSON Schema every `definition.yaml` is validated against. It is
@@ -39,9 +40,30 @@ the files `index.json` lists, refuses any whose size or sha256 differs, shows a 
 the record only when you press Use. It records the source and version, and offers "Update available"
 when a newer version appears (an update never applies itself).
 
-**From a file**: zip a version folder (`definition.yaml`, the entry file, the optional README) and use
+**From a file**: zip a version folder (`definition.yaml`, the entry file, the optional README and `helpers/`) and use
 **Import definition** on the same pages. An air-gapped install can serve a copy of this repository
 from an internal web server and add that URL as a source.
+
+## Helper files
+
+A definition may ship small text files next to its code: a shared script, a Python or Node module,
+a config. CollHive places them in the workspace image (under `/opt/collhive/definition`) or beside
+a service's entry file (under `/work`), read-only, or executable when declared.
+
+- **Layout**: each file sits under `helpers/` in the version folder, e.g. `helpers/lib/wrap.py`.
+  `definition.yaml` lists every one in `helpers:` with its `path` (relative to `helpers/`), `sha256`
+  and `size`, and `executable: true` when it must be executable (absent means false). A file under
+  `helpers/` that the list omits, or a listed file that is missing or differs, fails the build.
+- **Format version**: a workspace with helper files declares `requires.definition_schema: 3`; a
+  service declares `requires.context_api: 6` (and not `runtime: stdio_mcp`, which has none).
+- **Limits** (the same CollHive enforces on import): at most 32 files, 256 KiB each, 1 MiB in all;
+  paths of 1 to 4 names (letters, digits, `.`, `_`, `-`; none starting with `.`), up to 200
+  characters, unique ignoring case, no file that is also another's folder; UTF-8 text only (no NUL
+  byte); never `definition.yaml` or `README.md`, nor a service's entry file (`service.py`,
+  `service.mjs`) at the top; and the list must stay under 3 MiB once JSON-escaped for the sandbox
+  runner (control characters count six bytes each). Symlinks and any other file are refused.
+- **Index**: `build_index.py` writes each helper into the version's `files` as `helpers/<path>`
+  with its sha256 and size, sorted by path after the root files.
 
 ## Versioning
 
@@ -50,6 +72,7 @@ from an internal web server and add that URL as a source.
   change is a new version folder. `id` and `version` inside `definition.yaml` must match the folders.
 - A definition that uses a newer CollHive feature (for example `storage`) declares the context API that introduced it in `requires.context_api` (2 for `storage` and the `forget_user` hook, 3 for `daemons` and a service's build-time `files`, 4 for the live view: a `stream` block, 5 for the public `context.streaming` flag; code that reads it may still declare 4 if it falls back when the flag is missing, as `fetch-page-js` 1.3.0 does), so older CollHives list it as needing an update.
 - A workspace that streams (a tool with `live_view: true`, or a `stream` block) declares `requires.definition_schema: 2` instead, which only a CollHive with the live view reads (context API 4 is what introduced the live view for services).
+- Helper files need `requires.definition_schema: 3` (workspace) or `requires.context_api: 6` (service).
 - `index.json` pins each version by its path and the sha256 and size of every file.
 
 ## Contributing
@@ -60,7 +83,7 @@ from an internal web server and add that URL as a source.
 4. Open a pull request. CI validates every `definition.yaml` against the schema, runs the tests and
    fails if `index.json` is stale.
 
-`scripts/build_index.py` reads each `definition.yaml` with PyYAML, exactly as CollHive does (`pip install -r requirements.txt`), and refuses any file in a version folder other than `definition.yaml`, `README.md` and the entry file.
+`scripts/build_index.py` reads each `definition.yaml` with PyYAML, exactly as CollHive does (`pip install -r requirements.txt`), and refuses any file in a version folder other than `definition.yaml`, `README.md`, the entry file and the helper files under `helpers/`.
 
 ## Categories (`catalog.yml`)
 

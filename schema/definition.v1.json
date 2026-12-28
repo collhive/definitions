@@ -28,12 +28,49 @@
       "title": "ArgvGroup",
       "type": "object"
     },
+    "DefinitionHelper": {
+      "additionalProperties": false,
+      "description": "A helper file of a workspace or a service, listed in ``definition.yaml``: its bytes are\nthe file ``helpers/<path>`` of the version folder (and of the zip), pinned by ``sha256`` and\n``size``. Text only (UTF-8, no NUL byte).",
+      "properties": {
+        "path": {
+          "description": "Relative, '/'-separated, up to 4 names of letters, digits, '.', '_' and '-' (none starting with '.'), at most 200 characters, unique ignoring case; never a definition file name or a service's entry file.",
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "The SHA-256 of the file's bytes (lower-case hex).",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "description": "The file's size in bytes.",
+          "maximum": 262144,
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "executable": {
+          "default": false,
+          "description": "Placed executable (0555) instead of read-only (0444). Absent: false.",
+          "title": "Executable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "size"
+      ],
+      "title": "DefinitionHelper",
+      "type": "object"
+    },
     "DefinitionRequires": {
       "additionalProperties": false,
       "description": "What the importing CollHive must support.",
       "properties": {
         "definition_schema": {
-          "description": "The definition format version. A service reads 1; a workspace reads 1, and 2 when a tool has a live view.",
+          "description": "The definition format version. A service reads 1; a workspace reads 1, 2 when a tool has a live view, and 3 when it has helper files.",
           "minimum": 1,
           "title": "Definition Schema",
           "type": "integer"
@@ -399,6 +436,16 @@
           },
           "maxItems": 32,
           "title": "Files",
+          "type": "array"
+        },
+        "helpers": {
+          "default": [],
+          "description": "Helper files written beside the entry file when the service runs (read-only, executable when declared): small text files, each the file helpers/<path> beside this one, pinned by sha256 and size. A Python service imports them, a Node service imports them with a relative path. Needs requires.context_api 6; not for a stdio_mcp service. Absent: none; when a record is updated from a newer version, absent removes them.",
+          "items": {
+            "$ref": "#/$defs/DefinitionHelper"
+          },
+          "maxItems": 32,
+          "title": "Helpers",
           "type": "array"
         },
         "allow_install_scripts": {
@@ -846,6 +893,16 @@
           },
           "maxItems": 32,
           "title": "Files",
+          "type": "array"
+        },
+        "helpers": {
+          "default": [],
+          "description": "Helper files placed in the image under /opt/collhive/definition (read-only, executable when declared): small text files, each the file helpers/<path> beside this one, pinned by sha256 and size. Needs requires.definition_schema 3. Absent: none; when a record is updated from a newer version, absent removes them.",
+          "items": {
+            "$ref": "#/$defs/DefinitionHelper"
+          },
+          "maxItems": 32,
+          "title": "Helpers",
           "type": "array"
         },
         "internet_access": {

@@ -367,3 +367,320 @@ def test_check_mode_includes_the_categories(tmp_path):
     assert build_index.main(["--root", str(tmp_path)]) == 0
     index = json.loads((tmp_path / "index.json").read_text())
     assert index["definitions"][0]["categories"] == ["web"]
+
+
+# --- helper files -------------------------------------------------------------------------------
+
+HELPER_YAML = """kind: {kind}
+id: demo
+name: Helper demo
+version: 1.0.0
+requires:
+  definition_schema: {schema}
+{context}{runtime}{entry}{helpers}"""
+
+
+def make_with_helpers(
+    root: Path,
+    files: dict[str, bytes | str],
+    *,
+    kind="service",
+    schema=1,
+    context_api=6,
+    runtime="python",
+    listed: dict | None = None,
+    executable=(),
+    unlisted=(),
+):
+    """A version folder with *files* under ``helpers/`` and a ``helpers`` list pinning them (what
+    ``listed`` overrides, by path, with a replacement entry; ``unlisted``: paths left out)."""
+    top = kind + "s"
+    register(root, f"{kind}/demo")
+    folder = root / top / "demo" / "1.0.0"
+    folder.mkdir(parents=True)
+    entries = []
+    for path, content in files.items():
+        data = content.encode() if isinstance(content, str) else content
+        target = folder / "helpers" / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        if path in unlisted:
+            continue
+        entry = {"path": path, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+        if path in executable:
+            entry["executable"] = True
+        entries.append((listed or {}).get(path, entry))
+    helpers = "helpers:\n" + "".join(
+        "".join(f"  {'-' if i == 0 else ' '} {k}: {json.dumps(v)}\n" for i, (k, v) in enumerate(e.items()))
+        for e in entries
+    ) if entries else ""
+    text = HELPER_YAML.format(
+        kind=kind,
+        schema=schema,
+        context=f"  context_api: {context_api}\n" if kind == "service" and context_api else "",
+        runtime=f"runtime: {runtime}\n" if kind == "service" else "",
+        entry="entry: service.py\n" if kind == "service" else "",
+        helpers=helpers,
+    )
+    (folder / "definition.yaml").write_text(text)
+    if kind == "service":
+        (folder / "service.py").write_text("print(1)\n")
+    return folder
+
+
+def helper_names(index):
+    (definition,) = index["definitions"]
+    (version,) = definition["versions"]
+    return [f["path"] for f in version["files"]]
+
+
+def test_a_workspace_with_helpers_is_indexed(tmp_path):
+    make_with_helpers(tmp_path, {"lib/wrap.sh": "echo hi\n", "config.json": "{}"}, kind="workspace", schema=3, executable=("lib/wrap.sh",))
+    (definition,) = build_index.build(tmp_path)["definitions"]
+    files = definition["versions"][0]["files"]
+    assert [f["path"] for f in files] == ["definition.yaml", "helpers/config.json", "helpers/lib/wrap.sh"]
+    assert files[2] == {
+        "path": "helpers/lib/wrap.sh",
+        "sha256": hashlib.sha256(b"echo hi\n").hexdigest(),
+        "size": 8,
+    }
+
+
+def test_a_service_with_helpers_is_indexed(tmp_path):
+    make_with_helpers(tmp_path, {"util.py": "X = 1\n"})
+    index = build_index.build(tmp_path)
+    assert helper_names(index) == ["definition.yaml", "service.py", "helpers/util.py"]
+    build_index.validate_index(index)
+
+
+def test_helpers_are_listed_in_a_deterministic_order(tmp_path):
+    names = ["b.txt", "a/z.txt", "a/b.txt", "B2.txt", "_c.txt"]
+    make_with_helpers(tmp_path, {n: "x" for n in names})
+    first = build_index.render(build_index.build(tmp_path))
+    assert first == build_index.render(build_index.build(tmp_path))
+    listed = helper_names(json.loads(first))[2:]
+    assert listed == sorted(f"helpers/{n}" for n in names)
+
+
+def test_a_definition_without_helpers_is_unchanged(tmp_path):
+    make(tmp_path, "services", "demo", "1.0.0")
+    assert helper_names(build_index.build(tmp_path)) == ["definition.yaml", "service.py"]
+
+
+def refuses(tmp_path, match, **kwargs):
+    files = kwargs.pop("files")
+    make_with_helpers(tmp_path, files, **kwargs)
+    with pytest.raises(build_index.IndexError_, match=match):
+        build_index.build(tmp_path)
+
+
+def test_too_deep_a_path_is_refused(tmp_path):
+    refuses(tmp_path, "more than 4 folders", files={"a/b/c/d/e.txt": "x"})
+
+
+def test_four_segments_are_allowed(tmp_path):
+    make_with_helpers(tmp_path, {"a/b/c/d.txt": "x"})
+    assert helper_names(build_index.build(tmp_path))[-1] == "helpers/a/b/c/d.txt"
+
+
+@pytest.mark.parametrize("path", ["bad name.txt", "dir/ü.txt", "a/b$.txt"])
+def test_a_bad_segment_is_refused(tmp_path, path):
+    refuses(tmp_path, "names use only", files={path: "x"})
+
+
+@pytest.mark.parametrize("path", [".hidden", "dir/.env"])
+def test_a_dot_file_is_refused(tmp_path, path):
+    refuses(tmp_path, "starts with '.'", files={path: "x"})
+
+
+def test_too_long_a_path_is_refused(tmp_path):
+    refuses(tmp_path, "1 to 200 characters", files={"a/" * 3 + "n" * 200: "x"})
+
+
+def test_too_many_files_are_refused(tmp_path):
+    refuses(tmp_path, "at most 32", files={f"f{i}.txt": "x" for i in range(33)})
+
+
+def test_thirty_two_files_are_allowed(tmp_path):
+    make_with_helpers(tmp_path, {f"f{i}.txt": "x" for i in range(32)})
+    index = build_index.build(tmp_path)
+    build_index.validate_index(index)
+    assert len(helper_names(index)) == 34
+
+
+def test_a_file_over_256_kib_is_refused(tmp_path):
+    refuses(tmp_path, "at most 256 KiB", files={"big.txt": "x" * (256 * 1024 + 1)})
+
+
+def test_a_file_of_exactly_256_kib_is_allowed(tmp_path):
+    make_with_helpers(tmp_path, {"big.txt": "x" * (256 * 1024)})
+    assert helper_names(build_index.build(tmp_path))[-1] == "helpers/big.txt"
+
+
+def test_over_1_mib_in_all_is_refused(tmp_path):
+    refuses(tmp_path, "in all; at most 1024 KiB", files={f"f{i}.txt": "x" * (256 * 1024) for i in range(4)} | {"g.txt": "x"})
+
+
+def test_a_nul_byte_is_refused(tmp_path):
+    refuses(tmp_path, "NUL byte", files={"bin.dat": b"ab\x00cd"})
+
+
+def test_invalid_utf8_is_refused(tmp_path):
+    refuses(tmp_path, "not UTF-8", files={"latin.txt": b"caf\xe9"})
+
+
+def test_the_escaped_size_for_the_runner_is_bounded(tmp_path):
+    # 600 KiB of control characters escape to 6 bytes each: under the 1 MiB total, over 3 MiB wired.
+    refuses(tmp_path, "once escaped", files={"a.txt": "\x01" * (256 * 1024), "b.txt": "\x01" * (256 * 1024), "c.txt": "\x01" * (100 * 1024)})
+
+
+@pytest.mark.parametrize("path", ["definition.yaml", "README.md", "readme.md", "service.py", "Service.py/x.txt"])
+def test_a_reserved_name_is_refused(tmp_path, path):
+    refuses(tmp_path, "belongs to the definition", files={path: "x"})
+
+
+def test_a_node_services_entry_is_reserved_too(tmp_path):
+    make_with_helpers(tmp_path, {"service.mjs": "x"}, runtime="node")
+    with pytest.raises(build_index.IndexError_, match="belongs to the definition"):
+        build_index.build(tmp_path)
+
+
+def test_names_differing_only_by_case_are_refused(tmp_path):
+    refuses(tmp_path, "ignoring case", files={"a.txt": "x", "A.TXT": "y"})
+
+
+def test_a_file_that_is_also_a_folder_is_refused(tmp_path):
+    folder = make_with_helpers(tmp_path, {"a/b.txt": "x"})
+    (folder / "helpers" / "a.txt").write_text("y")
+    (folder / "helpers" / "A").write_text("z")
+    with pytest.raises(build_index.IndexError_):
+        build_index.build(tmp_path)
+
+
+def test_a_workspace_needs_definition_schema_3(tmp_path):
+    refuses(tmp_path, "definition_schema must be 3", files={"a.txt": "x"}, kind="workspace", schema=2)
+
+
+def test_a_service_needs_context_api_6(tmp_path):
+    refuses(tmp_path, "context_api must be 6", files={"a.txt": "x"}, context_api=5)
+
+
+def test_a_service_without_a_context_api_is_refused(tmp_path):
+    refuses(tmp_path, "context_api must be 6", files={"a.txt": "x"}, context_api=None)
+
+
+def test_a_stdio_mcp_service_has_no_helpers(tmp_path):
+    refuses(tmp_path, "stdio_mcp", files={"a.txt": "x"}, runtime="stdio_mcp")
+
+
+def test_a_helper_not_listed_in_the_definition_is_refused(tmp_path):
+    refuses(tmp_path, "not listed", files={"a.txt": "x", "b.txt": "y"}, unlisted=("b.txt",))
+
+
+def test_a_listed_helper_that_is_missing_is_refused(tmp_path):
+    folder = make_with_helpers(tmp_path, {"a.txt": "x", "b.txt": "y"})
+    (folder / "helpers" / "b.txt").unlink()
+    with pytest.raises(build_index.IndexError_, match="listed in helpers .* but missing"):
+        build_index.build(tmp_path)
+
+
+def test_a_helper_whose_hash_or_size_differs_is_refused(tmp_path):
+    folder = make_with_helpers(tmp_path, {"a.txt": "x"})
+    (folder / "helpers" / "a.txt").write_text("changed")
+    with pytest.raises(build_index.IndexError_, match="size and sha256"):
+        build_index.build(tmp_path)
+
+
+def test_an_executable_flag_must_be_a_boolean(tmp_path):
+    refuses(
+        tmp_path,
+        "executable must be",
+        files={"a.txt": "x"},
+        listed={"a.txt": {"path": "a.txt", "sha256": hashlib.sha256(b"x").hexdigest(), "size": 1, "executable": "yes"}},
+    )
+
+
+def test_a_symlink_in_helpers_is_refused(tmp_path):
+    folder = make_with_helpers(tmp_path, {"a.txt": "x"})
+    (folder / "helpers" / "link.txt").symlink_to(folder / "helpers" / "a.txt")
+    with pytest.raises(build_index.IndexError_, match="link.txt"):
+        build_index.build(tmp_path)
+
+
+def test_a_symlinked_helpers_folder_is_refused(tmp_path):
+    folder = make_with_helpers(tmp_path, {"a.txt": "x"})
+    (tmp_path / "elsewhere").mkdir()
+    (folder / "helpers" / "d").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    with pytest.raises(build_index.IndexError_, match="symlink"):
+        build_index.build(tmp_path)
+
+
+def test_a_stray_file_next_to_the_helpers_still_fails(tmp_path):
+    folder = make_with_helpers(tmp_path, {"a.txt": "x"})
+    (folder / "extra.txt").write_text("x")
+    with pytest.raises(build_index.IndexError_, match="extra.txt"):
+        build_index.build(tmp_path)
+
+
+def test_helpers_must_be_a_folder(tmp_path):
+    folder = make(tmp_path, "services", "demo", "1.0.0")
+    (folder / "helpers").write_text("x")
+    with pytest.raises(build_index.IndexError_, match="helpers"):
+        build_index.build(tmp_path)
+
+
+def test_check_mode_passes_for_a_tree_with_helpers(tmp_path):
+    make_with_helpers(tmp_path, {"lib/a.py": "x = 1\n"})
+    assert build_index.main(["--root", str(tmp_path)]) == 0
+    assert build_index.main(["--root", str(tmp_path), "--check"]) == 0
+
+
+# CollHive's own reading of an index file (backend/schemas/definition_sources.py: FileName,
+# IndexFile, IndexVersion; constants HELPER_FILE_MAX_BYTES, HELPER_PATH_MAX_LENGTH,
+# DEFINITION_ZIP_MAX_FILES, DEFINITION_UNPACKED_MAX_BYTES), restated so the entries this script
+# writes are checked against what the importer will accept.
+import re as _re  # noqa: E402
+
+_NAME = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
+_COLLHIVE_FILE_NAME = _re.compile(rf"^(?:[A-Za-z0-9][A-Za-z0-9._-]{{0,63}}|helpers/{_NAME}(?:/{_NAME}){{0,3}})$")
+_COLLHIVE_SHA256 = _re.compile(r"^[0-9a-f]{64}$")
+
+
+def collhive_accepts(version: dict) -> None:
+    files = version["files"]
+    assert 1 <= len(files) <= 8 + 32
+    names = [f["path"] for f in files]
+    assert len(set(names)) == len(names) and "definition.yaml" in names
+    for f in files:
+        assert _COLLHIVE_FILE_NAME.match(f["path"]) and len(f["path"]) <= 200 + len("helpers") + 1
+        assert _COLLHIVE_SHA256.match(f["sha256"])
+        cap = 256 * 1024 if f["path"].startswith("helpers/") else 128 * 1024 if f["path"] in ("definition.yaml", "README.md") else 256 * 1024
+        assert 0 <= f["size"] <= cap
+        assert not any(seg in (".", "..") for seg in f["path"].split("/"))
+    assert sum(f["size"] for f in files) <= 400 * 1024 + 1024 * 1024
+
+
+def test_the_entries_written_for_helpers_pass_collhives_index_rules(tmp_path):
+    files = {f"d{i}/n.txt": "x" * 1000 for i in range(3)} | {"a/b/c/d.py": "y", "top-1_x.cfg": "z"}
+    make_with_helpers(tmp_path, files, executable=("a/b/c/d.py",))
+    index = json.loads(build_index.render(build_index.build(tmp_path)))
+    (definition,) = index["definitions"]
+    collhive_accepts(definition["versions"][0])
+    assert sum(f["path"].startswith("helpers/") for f in definition["versions"][0]["files"]) == 5
+
+
+def test_validate_index_refuses_helper_entries_collhive_would_refuse():
+    good = {"path": "helpers/a.txt", "sha256": "0" * 64, "size": 1}
+    base = {"path": "services/demo/1.0.0", "version": "1.0.0", "requires": {}, "files": [
+        {"path": "definition.yaml", "sha256": "0" * 64, "size": 1}, good]}
+
+    def check(*extra, replace=None):
+        files = [base["files"][0], replace or good, *extra]
+        build_index.validate_index({"index_schema": 1, "definitions": [{"id": "demo", "versions": [{**base, "files": files}]}]})
+
+    check()
+    for bad in ("helpers/.hidden", "helpers/a/b/c/d/e.txt", "helpers/", "helpers//a", "helpers/../a", "other/a.txt"):
+        with pytest.raises(build_index.IndexError_):
+            check(replace={**good, "path": bad})
+    with pytest.raises(build_index.IndexError_):
+        check(replace={**good, "size": 256 * 1024 + 1})

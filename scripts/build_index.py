@@ -20,7 +20,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -36,6 +38,28 @@ MAX_YAML_BYTES = MAX_README_BYTES = 128 * 1024
 MAX_ENTRY_BYTES = 256 * 1024
 MAX_TOTAL_BYTES = 400 * 1024
 MAX_FILES = 8
+# Helper files: small UTF-8 text files a definition ships under ``helpers/`` of its version folder.
+# Mirrored from CollHive (backend/constants.py: HELPER_FILES_MAX_COUNT, HELPER_FILE_MAX_BYTES,
+# HELPER_FILES_MAX_TOTAL_BYTES, HELPER_FILES_MAX_WIRE_BYTES, HELPER_PATH_MAX_LENGTH,
+# HELPER_PATH_MAX_SEGMENTS, DEFINITION_HELPERS_DIR, WORKSPACE_HELPERS_MIN_DEFINITION_SCHEMA,
+# SERVICE_HELPERS_MIN_CONTEXT_API, SERVICE_SOURCE_FILE_*; the path rules are
+# backend/environments/helper_files.py, the index file name is IndexFile/FileName in
+# backend/schemas/definition_sources.py, the archive rules backend/definitions/package.py).
+HELPERS_DIR = "helpers"
+HELPER_MAX_COUNT = 32
+HELPER_MAX_BYTES = 256 * 1024
+HELPER_MAX_TOTAL_BYTES = 1024 * 1024
+HELPER_MAX_WIRE_BYTES = 3 * 1024 * 1024
+HELPER_PATH_MAX_LENGTH = 200
+HELPER_PATH_MAX_SEGMENTS = 4
+WORKSPACE_HELPERS_MIN_DEFINITION_SCHEMA = 3
+SERVICE_HELPERS_MIN_CONTEXT_API = 6
+HELPER_SEGMENT_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*")
+_HELPER_NAME = HELPER_SEGMENT_RE.pattern
+HELPER_INDEX_NAME_RE = re.compile(rf"^{HELPERS_DIR}/{_HELPER_NAME}(?:/{_HELPER_NAME}){{0,3}}$")
+HELPER_INDEX_NAME_MAX = HELPER_PATH_MAX_LENGTH + len(HELPERS_DIR) + 1
+SERVICE_SOURCE_FILES = {"node": "service.mjs"}  # any other runtime: service.py
+DEFAULT_SERVICE_SOURCE_FILE = "service.py"
 KINDS = {"workspaces": "workspace", "services": "service"}
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -199,6 +223,161 @@ def build(root: Path) -> dict:
     }
 
 
+def _helper_error(where: str, path: str, reason: str) -> IndexError_:
+    shown = path if len(path) <= 80 else path[:79] + "…"
+    return IndexError_(f"{where}/{HELPERS_DIR}/{shown}: {reason}")
+
+
+def check_helper_path(where: str, path: str, reserved: set[str]) -> None:
+    """One helper's path (relative to ``helpers/``) by CollHive's rules: relative, ``/``-separated,
+    at most 4 names of ``[A-Za-z0-9._-]`` none starting with ``.``, at most 200 characters, and
+    never a definition file name or the service's entry file at the top."""
+    if not path or len(path) > HELPER_PATH_MAX_LENGTH:
+        raise _helper_error(where, path, f"the path must be 1 to {HELPER_PATH_MAX_LENGTH} characters")
+    segments = path.split("/")
+    if len(segments) > HELPER_PATH_MAX_SEGMENTS:
+        raise _helper_error(
+            where, path, f"the path has more than {HELPER_PATH_MAX_SEGMENTS} folders and file name"
+        )
+    for segment in segments:
+        if segment.startswith("."):
+            raise _helper_error(where, path, "a name in the path starts with '.' (no hidden files)")
+        if not HELPER_SEGMENT_RE.fullmatch(segment):
+            raise _helper_error(
+                where, path, "names use only letters, digits, '.', '_' and '-' ('/' separates folders)"
+            )
+    if segments[0].lower() in reserved or (len(segments) == 1 and path.lower() in reserved):
+        raise _helper_error(where, path, "that name belongs to the definition or the service's own code")
+
+
+def read_helper_files(folder: Path, where: str) -> dict[str, bytes]:
+    """The bytes of every file under ``folder/helpers``, by path relative to it. A symlink, a
+    special file or a path CollHive would refuse stops the build, naming the file."""
+    root = folder / HELPERS_DIR
+    found: dict[str, bytes] = {}
+    for current, dirs, names in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        for name in list(dirs):
+            if (current_path / name).is_symlink():
+                rel = (current_path / name).relative_to(root).as_posix()
+                raise _helper_error(where, rel, "a symlink; only plain files are allowed")
+        dirs.sort()
+        for name in sorted(names):
+            path = current_path / name
+            rel = path.relative_to(root).as_posix()
+            if path.is_symlink() or not stat.S_ISREG(path.lstat().st_mode):
+                raise _helper_error(where, rel, "not a regular file (a symlink or special file)")
+            found[rel] = path.read_bytes()
+    return found
+
+
+def check_helpers(
+    where: str, document: dict, kind: str, requires: dict, entry: str | None, found: dict[str, bytes]
+) -> list[dict]:
+    """The helper files of one version folder, checked as CollHive checks a definition archive:
+    the files under ``helpers/`` and the ``helpers`` list in ``definition.yaml`` must agree (path,
+    sha256, size), every path, size and total within the limits, text only, the format version
+    new enough. Returns the index entries (``helpers/<path>``), sorted by path."""
+    listed = document.get("helpers")
+    if listed is None:
+        listed = []
+    if not isinstance(listed, list) or not all(isinstance(h, dict) for h in listed):
+        raise IndexError_(f"{where}/definition.yaml: helpers must be a list of path, sha256 and size")
+    if not found and not listed:
+        return []
+    if kind == "workspace":
+        declared = requires.get("definition_schema")
+        if declared is None or declared < WORKSPACE_HELPERS_MIN_DEFINITION_SCHEMA:
+            raise IndexError_(
+                f"{where}/definition.yaml: requires.definition_schema must be "
+                f"{WORKSPACE_HELPERS_MIN_DEFINITION_SCHEMA} or more for a workspace with helper "
+                f"files (it declares {declared})"
+            )
+    else:
+        if document.get("runtime") == "stdio_mcp":
+            raise IndexError_(f"{where}: a stdio_mcp service has no helper files")
+        declared = requires.get("context_api")
+        if declared is None or declared < SERVICE_HELPERS_MIN_CONTEXT_API:
+            raise IndexError_(
+                f"{where}/definition.yaml: requires.context_api must be "
+                f"{SERVICE_HELPERS_MIN_CONTEXT_API} or more for a service with helper files "
+                f"(it declares {declared})"
+            )
+    if len(found) > HELPER_MAX_COUNT or len(listed) > HELPER_MAX_COUNT:
+        raise IndexError_(
+            f"{where}: at most {HELPER_MAX_COUNT} helper files are allowed "
+            f"({max(len(found), len(listed))} given)"
+        )
+    reserved = {YAML_FILE.lower(), README_FILE.lower()}
+    if kind == "service":
+        reserved.add(str(entry).lower())
+        reserved.add(SERVICE_SOURCE_FILES.get(document.get("runtime"), DEFAULT_SERVICE_SOURCE_FILE))
+    folded: dict[str, str] = {}
+    for path in sorted(found):
+        check_helper_path(where, path, reserved)
+        if path.lower() in folded:
+            raise _helper_error(
+                where, path, f"the path is already used by {folded[path.lower()]!r} (compared ignoring case)"
+            )
+        folded[path.lower()] = path
+    folders = {"/".join(p.split("/")[:i]) for p in folded for i in range(1, len(p.split("/")))}
+    for low, path in folded.items():
+        if low in folders:
+            raise _helper_error(where, path, "the path is also a folder of another helper file")
+    total = 0
+    wire = []
+    for path in sorted(found):
+        data = found[path]
+        if b"\x00" in data:
+            raise _helper_error(where, path, "only text is allowed: the file has a NUL byte (binary)")
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise _helper_error(where, path, "only UTF-8 text is allowed: the file is not UTF-8") from exc
+        if len(data) > HELPER_MAX_BYTES:
+            raise _helper_error(
+                where, path, f"the file is {len(data)} bytes; at most {HELPER_MAX_BYTES // 1024} KiB"
+            )
+        total += len(data)
+        wire.append(text)
+    if total > HELPER_MAX_TOTAL_BYTES:
+        raise IndexError_(
+            f"{where}: the helper files hold {total} bytes in all; at most {HELPER_MAX_TOTAL_BYTES // 1024} KiB"
+        )
+    # What the runner client sends: JSON, compact, not ASCII-escaped (control characters cost 6 bytes).
+    wire_size = len(json.dumps(wire, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    if wire_size > HELPER_MAX_WIRE_BYTES:
+        raise IndexError_(
+            f"{where}: the helper files take {wire_size} bytes once escaped for the sandbox runner; "
+            f"at most {HELPER_MAX_WIRE_BYTES // 1024} KiB"
+        )
+    # The list in definition.yaml pins exactly these files.
+    by_path: dict[str, dict] = {}
+    for item in listed:
+        path = item.get("path")
+        if not isinstance(path, str) or path in by_path:
+            raise IndexError_(f"{where}/definition.yaml: helpers lists {path!r} twice or without a path")
+        by_path[path] = item
+        executable = item.get("executable", False)
+        if not isinstance(executable, bool):
+            raise _helper_error(where, path, "executable must be true or false")
+    for path in sorted(found):
+        item = by_path.get(path)
+        if item is None:
+            raise _helper_error(where, path, "not listed in helpers of definition.yaml")
+        data = found[path]
+        if item.get("size") != len(data) or item.get("sha256") != hashlib.sha256(data).hexdigest():
+            raise _helper_error(
+                where, path, "is not the size and sha256 listed for it in helpers of definition.yaml"
+            )
+    for path in sorted(set(by_path) - set(found)):
+        raise _helper_error(where, path, "listed in helpers of definition.yaml but missing")
+    return [
+        {"path": f"{HELPERS_DIR}/{path}", "sha256": hashlib.sha256(found[path]).hexdigest(), "size": len(found[path])}
+        for path in sorted(found)
+    ]
+
+
 def version_entry(root: Path, folder: Path, kind: str, definition_id: str):
     where = folder.relative_to(root).as_posix()
     yaml_path = folder / YAML_FILE
@@ -228,9 +407,12 @@ def version_entry(root: Path, folder: Path, kind: str, definition_id: str):
             raise IndexError_(f"{where}/definition.yaml: entry is not a plain file name")
         allowed.append(entry)
     present = {p.name: p for p in folder.iterdir()}
-    for stray in sorted(set(present) - set(allowed)):
+    has_helpers = HELPERS_DIR in present
+    if has_helpers and (present[HELPERS_DIR].is_symlink() or not present[HELPERS_DIR].is_dir()):
+        raise IndexError_(f"{where}/{HELPERS_DIR}: must be a folder of helper files")
+    for stray in sorted(set(present) - set(allowed) - {HELPERS_DIR}):
         raise IndexError_(
-            f"{where}/{stray}: not part of a definition; only {', '.join(allowed)} may be here"
+            f"{where}/{stray}: not part of a definition; only {', '.join(allowed)} (and a {HELPERS_DIR}/ folder of helper files) may be here"
         )
     if kind == "service" and allowed[-1] not in present:
         raise IndexError_(f"{where}: the entry file {allowed[-1]} is missing")
@@ -245,13 +427,22 @@ def version_entry(root: Path, folder: Path, kind: str, definition_id: str):
         files.append(
             {"path": file_name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
         )
+    helper_entries = check_helpers(
+        where,
+        document,
+        kind,
+        requires,
+        allowed[-1] if kind == "service" else None,
+        read_helper_files(folder, where) if has_helpers else {},
+    )
+    files.extend(helper_entries)
     version = {"version": folder.name, "requires": requires, "path": where, "files": files}
     return version, name, str(document.get("description", "") or "").strip()
 
 
 def validate_index(index: dict) -> None:
     """The rules CollHive applies when it reads index.json: a version path of safe segments, bare
-    file names, a lower-case sha256, bounded sizes and counts."""
+    file names (or ``helpers/<path>``), a lower-case sha256, bounded sizes and counts."""
     if index.get("index_schema") != INDEX_SCHEMA:
         raise IndexError_("index_schema must be 1")
     for definition in index.get("definitions", []):
@@ -262,23 +453,28 @@ def validate_index(index: dict) -> None:
             if not path or not all(PATH_SEGMENT_RE.match(x) and x not in (".", "..") for x in segments):
                 raise IndexError_(f"{label}: the version path {path!r} is not allowed")
             files = version.get("files", [])
-            if not files or len(files) > MAX_FILES:
-                raise IndexError_(f"{label}: a version lists 1 to {MAX_FILES} files")
+            if not files or len(files) > MAX_FILES + HELPER_MAX_COUNT:
+                raise IndexError_(f"{label}: a version lists 1 to {MAX_FILES + HELPER_MAX_COUNT} files")
             names = [f.get("path") for f in files]
             if len(set(names)) != len(names) or YAML_FILE not in names:
                 raise IndexError_(f"{label}: files repeat or definition.yaml is not listed")
             total = 0
             for f in files:
                 name, size = f.get("path", ""), f.get("size", -1)
-                if not isinstance(name, str) or not FILE_NAME_RE.match(name):
+                is_helper = isinstance(name, str) and name.startswith(f"{HELPERS_DIR}/")
+                if not isinstance(name, str) or not (
+                    (HELPER_INDEX_NAME_RE.match(name) and len(name) <= HELPER_INDEX_NAME_MAX)
+                    if is_helper
+                    else FILE_NAME_RE.match(name)
+                ):
                     raise IndexError_(f"{label}: the file name {name!r} is not allowed")
                 if not SHA256_RE.match(str(f.get("sha256", ""))):
                     raise IndexError_(f"{label}: {name} has a bad sha256")
-                cap = {YAML_FILE: MAX_YAML_BYTES, README_FILE: MAX_README_BYTES}.get(name, MAX_ENTRY_BYTES)
+                cap = HELPER_MAX_BYTES if is_helper else {YAML_FILE: MAX_YAML_BYTES, README_FILE: MAX_README_BYTES}.get(name, MAX_ENTRY_BYTES)
                 if not isinstance(size, int) or size < 0 or size > cap:
                     raise IndexError_(f"{label}: {name} has a size that is not allowed")
                 total += size
-            if total > MAX_TOTAL_BYTES:
+            if total > MAX_TOTAL_BYTES + HELPER_MAX_TOTAL_BYTES:
                 raise IndexError_(f"{label}: the files are larger than a definition may be")
 
 
