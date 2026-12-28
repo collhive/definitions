@@ -40,8 +40,10 @@ the files `index.json` lists, refuses any whose size or sha256 differs, shows a 
 the record only when you press Use. It records the source and version, and offers "Update available"
 when a newer version appears (an update never applies itself).
 
-**From a file**: zip a version folder (`definition.yaml`, the entry file, the optional README and `helpers/`) and use
-**Import definition** on the same pages. An air-gapped install can serve a copy of this repository
+**From a file**: zip the contents of a version folder (`definition.yaml`, the entry file, the optional README and `helpers/`) and use
+**Import definition** on the same pages. CollHive refuses an archive that holds folder entries
+(`zip_directory_entry`), and `zip -r`, `shutil.make_archive`, Finder and Explorer all write them.
+Zip from inside the version folder without them: `cd <version> && zip -rD ../name.zip .`. An air-gapped install can serve a copy of this repository
 from an internal web server and add that URL as a source.
 
 ## Helper files
@@ -61,7 +63,8 @@ a service's entry file (under `/work`), read-only, or executable when declared.
   characters, unique ignoring case, no file that is also another's folder; UTF-8 text only (no NUL
   byte); never `definition.yaml` or `README.md`, nor a service's entry file (`service.py`,
   `service.mjs`) at the top; and the list must stay under 3 MiB once JSON-escaped for the sandbox
-  runner (control characters count six bytes each). Symlinks and any other file are refused.
+  runner: that is the JSON of every file's path, content and executable flag, where `"` and `\`
+  cost two bytes and control characters six. Symlinks and any other file are refused.
 - **Index**: `build_index.py` writes each helper into the version's `files` as `helpers/<path>`
   with its sha256 and size, sorted by path after the root files.
 

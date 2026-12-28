@@ -39,7 +39,8 @@ MAX_ENTRY_BYTES = 256 * 1024
 MAX_TOTAL_BYTES = 400 * 1024
 MAX_FILES = 8
 # Helper files: small UTF-8 text files a definition ships under ``helpers/`` of its version folder.
-# Mirrored from CollHive (backend/constants.py: HELPER_FILES_MAX_COUNT, HELPER_FILE_MAX_BYTES,
+# Mirrored from CollHive, except in two deliberate places (marked "stricter" below), and checked
+# against it by the tests (backend/constants.py: HELPER_FILES_MAX_COUNT, HELPER_FILE_MAX_BYTES,
 # HELPER_FILES_MAX_TOTAL_BYTES, HELPER_FILES_MAX_WIRE_BYTES, HELPER_PATH_MAX_LENGTH,
 # HELPER_PATH_MAX_SEGMENTS, DEFINITION_HELPERS_DIR, WORKSPACE_HELPERS_MIN_DEFINITION_SCHEMA,
 # SERVICE_HELPERS_MIN_CONTEXT_API, SERVICE_SOURCE_FILE_*; the path rules are
@@ -246,6 +247,11 @@ def check_helper_path(where: str, path: str, reserved: set[str]) -> None:
             raise _helper_error(
                 where, path, "names use only letters, digits, '.', '_' and '-' ('/' separates folders)"
             )
+    # Stricter than CollHive in two places, on purpose: CollHive reserves definition.yaml and
+    # README.md only as a whole path, here they are reserved as a first folder too (a helper
+    # `README.md/x` would sit under a name the version folder uses), and a service that declares
+    # no requires.context_api is refused (CollHive lets an absent one through; a published
+    # definition should always say which API it was written for).
     if segments[0].lower() in reserved or (len(segments) == 1 and path.lower() in reserved):
         raise _helper_error(where, path, "that name belongs to the definition or the service's own code")
 
@@ -325,13 +331,12 @@ def check_helpers(
         if low in folders:
             raise _helper_error(where, path, "the path is also a folder of another helper file")
     total = 0
-    wire = []
     for path in sorted(found):
         data = found[path]
         if b"\x00" in data:
             raise _helper_error(where, path, "only text is allowed: the file has a NUL byte (binary)")
         try:
-            text = data.decode("utf-8")
+            data.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise _helper_error(where, path, "only UTF-8 text is allowed: the file is not UTF-8") from exc
         if len(data) > HELPER_MAX_BYTES:
@@ -339,17 +344,9 @@ def check_helpers(
                 where, path, f"the file is {len(data)} bytes; at most {HELPER_MAX_BYTES // 1024} KiB"
             )
         total += len(data)
-        wire.append(text)
     if total > HELPER_MAX_TOTAL_BYTES:
         raise IndexError_(
             f"{where}: the helper files hold {total} bytes in all; at most {HELPER_MAX_TOTAL_BYTES // 1024} KiB"
-        )
-    # What the runner client sends: JSON, compact, not ASCII-escaped (control characters cost 6 bytes).
-    wire_size = len(json.dumps(wire, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-    if wire_size > HELPER_MAX_WIRE_BYTES:
-        raise IndexError_(
-            f"{where}: the helper files take {wire_size} bytes once escaped for the sandbox runner; "
-            f"at most {HELPER_MAX_WIRE_BYTES // 1024} KiB"
         )
     # The list in definition.yaml pins exactly these files.
     by_path: dict[str, dict] = {}
@@ -372,6 +369,27 @@ def check_helpers(
             )
     for path in sorted(set(by_path) - set(found)):
         raise _helper_error(where, path, "listed in helpers of definition.yaml but missing")
+    # What CollHive's wire_bytes measures (backend/environments/helper_files.py): the list sorted
+    # by path as {path, content, executable} objects, JSON, compact, not ASCII-escaped.
+    wire_size = len(
+        json.dumps(
+            [
+                {
+                    "path": path,
+                    "content": found[path].decode("utf-8"),
+                    "executable": by_path[path].get("executable", False),
+                }
+                for path in sorted(found)
+            ],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    )
+    if wire_size > HELPER_MAX_WIRE_BYTES:
+        raise IndexError_(
+            f"{where}: the helper files take {wire_size} bytes once escaped for the sandbox runner; "
+            f"at most {HELPER_MAX_WIRE_BYTES // 1024} KiB"
+        )
     return [
         {"path": f"{HELPERS_DIR}/{path}", "sha256": hashlib.sha256(found[path]).hexdigest(), "size": len(found[path])}
         for path in sorted(found)
@@ -409,7 +427,9 @@ def version_entry(root: Path, folder: Path, kind: str, definition_id: str):
     present = {p.name: p for p in folder.iterdir()}
     has_helpers = HELPERS_DIR in present
     if has_helpers and (present[HELPERS_DIR].is_symlink() or not present[HELPERS_DIR].is_dir()):
-        raise IndexError_(f"{where}/{HELPERS_DIR}: must be a folder of helper files")
+        raise IndexError_(
+            f"{where}/{HELPERS_DIR}: must be a plain folder of helper files (not a symlink or file)"
+        )
     for stray in sorted(set(present) - set(allowed) - {HELPERS_DIR}):
         raise IndexError_(
             f"{where}/{stray}: not part of a definition; only {', '.join(allowed)} (and a {HELPERS_DIR}/ folder of helper files) may be here"
@@ -421,8 +441,8 @@ def version_entry(root: Path, folder: Path, kind: str, definition_id: str):
         path = present.get(file_name)
         if path is None:
             continue
-        if not path.is_file():
-            raise IndexError_(f"{where}/{file_name}: not a regular file")
+        if path.is_symlink() or not stat.S_ISREG(path.lstat().st_mode):
+            raise IndexError_(f"{where}/{file_name}: not a regular file (a symlink or special file)")
         data = path.read_bytes()
         files.append(
             {"path": file_name, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}

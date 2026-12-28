@@ -550,11 +550,7 @@ def test_names_differing_only_by_case_are_refused(tmp_path):
 
 
 def test_a_file_that_is_also_a_folder_is_refused(tmp_path):
-    folder = make_with_helpers(tmp_path, {"a/b.txt": "x"})
-    (folder / "helpers" / "a.txt").write_text("y")
-    (folder / "helpers" / "A").write_text("z")
-    with pytest.raises(build_index.IndexError_):
-        build_index.build(tmp_path)
+    refuses(tmp_path, "also a folder", files={"a/b.txt": "x", "A": "y"})
 
 
 def test_a_workspace_needs_definition_schema_3(tmp_path):
@@ -603,8 +599,54 @@ def test_an_executable_flag_must_be_a_boolean(tmp_path):
 def test_a_symlink_in_helpers_is_refused(tmp_path):
     folder = make_with_helpers(tmp_path, {"a.txt": "x"})
     (folder / "helpers" / "link.txt").symlink_to(folder / "helpers" / "a.txt")
-    with pytest.raises(build_index.IndexError_, match="link.txt"):
+    text = (folder / "definition.yaml").read_text()
+    item = f"  - path: link.txt\n    sha256: {hashlib.sha256(b'x').hexdigest()}\n    size: 1\n"
+    (folder / "definition.yaml").write_text(text + item)
+    with pytest.raises(build_index.IndexError_, match="symlink"):
         build_index.build(tmp_path)
+
+
+def test_helpers_itself_a_symlink_is_refused(tmp_path):
+    folder = make_with_helpers(tmp_path, {"a.txt": "x"})
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "a.txt").write_text("x")
+    for child in (folder / "helpers").iterdir():
+        child.unlink()
+    (folder / "helpers").rmdir()
+    (folder / "helpers").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(build_index.IndexError_, match="symlink"):
+        build_index.build(tmp_path)
+
+
+def test_a_path_listed_twice_in_the_yaml_is_refused(tmp_path):
+    folder = make_with_helpers(tmp_path, {"a.txt": "x"})
+    text = (folder / "definition.yaml").read_text()
+    item = f"  - path: a.txt\n    sha256: {hashlib.sha256(b'x').hexdigest()}\n    size: 1\n"
+    (folder / "definition.yaml").write_text(text + item)
+    with pytest.raises(build_index.IndexError_, match="twice"):
+        build_index.build(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["README.md", "service.py"])
+def test_a_symlinked_root_file_is_refused(tmp_path, name):
+    folder = make(tmp_path, "services", "demo", "1.0.0")
+    target = tmp_path / "target.txt"
+    target.write_text("x")
+    (folder / name).unlink(missing_ok=True)
+    (folder / name).symlink_to(target)
+    with pytest.raises(build_index.IndexError_, match="symlink"):
+        build_index.build(tmp_path)
+
+
+def test_the_wire_size_counts_the_whole_object_not_only_the_content(tmp_path):
+    # 32 files of control characters: the contents alone are under 3 MiB once escaped, the
+    # {path, content, executable} objects CollHive measures are over.
+    k = 16380
+    files = {f"d{i:02d}/" + "a" * 180 + f"{i:02d}.txt": "\x01" * k for i in range(32)}
+    content_only = len(json.dumps(list(files.values()), ensure_ascii=False, separators=(",", ":")).encode())
+    assert content_only <= 3 * 1024 * 1024
+    refuses(tmp_path, "once escaped", files=files)
 
 
 def test_a_symlinked_helpers_folder_is_refused(tmp_path):
