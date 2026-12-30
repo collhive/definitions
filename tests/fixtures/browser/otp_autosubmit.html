@@ -1,0 +1,4 @@
+<!doctype html><html><head><title>OTP auto</title></head><body>
+<form method="post" action="/otp" id="f"><label for="c">Code</label><input id="c" name="code" autocomplete="one-time-code"
+ oninput="if (this.value.length === 6) document.getElementById('f').requestSubmit()"></form>
+</body></html>

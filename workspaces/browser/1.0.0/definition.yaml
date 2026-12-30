@@ -29,8 +29,8 @@ stream:
   max_frame_bytes: 524288
 helpers:
 - path: browser.py
-  sha256: 5c3aca7fa6ca1954ee5034e96b6d75bb0c39cb628e88a72feeaab6fda39f4566
-  size: 83257
+  sha256: 191320ea92b8b147561b58ddc4ea09988d895fdfaa6c52a0d678b9c55b5a2df4
+  size: 85754
 - path: browser_daemon.py
   sha256: e8b4c37aa182bf2f6fb77cac1dcade26ceced9189e8dd9d500d5a42ccc62c887
   size: 9300
@@ -244,7 +244,7 @@ tools:
   - when: role
     tokens:
     - --role={role}
-  timeout_seconds: 600
+  timeout_seconds: 660
   live_view: true
 - name: browser_type
   description: >-

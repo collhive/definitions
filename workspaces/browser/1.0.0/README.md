@@ -103,12 +103,18 @@ re-encoded smaller or dropped. The live view is for watching: the employee canno
 ## Known limits
 
 - **Only a form submission is guarded.** While a click, typing, a choice, a tick, an upload or a download
-  runs, every frame refuses to submit a form (a `submit` listener installed from an isolated world, so the page
-  cannot remove it; nothing is sent, and the call says so). A page that sends data some other way,
-  `form.submit()`, `fetch` or XHR from its scripts, cannot be told from an ordinary click: `browser_click` is
-  a write for CollHive's ask-before-running rule (workspace default), which is the safeguard there. A page that
-  registers its own capturing `submit` listener first and stops the event can also hide a submission from the
-  guard.
+  runs, a form is not sent, two ways: every frame refuses a `submit` event (a listener installed from an
+  isolated world, so the page cannot remove it), and every browser session fails a request for a document
+  that is not a GET (`Fetch`), which also catches `form.submit()` and a page that hid the event from the
+  listener with its own earlier capturing listener. What the action did stays done (a typed value stays in
+  its field); the result says `submit_stopped` and points to `browser_submit`. Not caught: a form whose
+  method is GET, and data a page sends with `fetch` or XHR from its scripts. Those cannot be told from an
+  ordinary click; `browser_click` is a write for CollHive's ask-before-running rule (workspace default),
+  which is the safeguard there.
+- The guard covers the frames that exist when an action starts. A frame created during the action, or the
+  new document after a navigation it caused, is covered only by the request guard.
+- A page can remove the `data-collhive-secret` mark from a field it took a secret into; the field is then
+  redacted and masked by its type alone (`password`, `one-time-code`), as before the mark existed.
 - Downloads are denied by the browser unless a tool is watching (`download_restrictions`), so a page cannot
   download between calls, with no size limit; a click or submit follows a download it started for at most a
   minute (use `browser_download` for a longer one).

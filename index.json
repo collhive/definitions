@@ -404,18 +404,18 @@
           "files": [
             {
               "path": "definition.yaml",
-              "sha256": "2cd2d583db600bb491c094a72b1716e5a95bf4308570083d8f3ee4db5d4a135b",
+              "sha256": "6b3d54e0c91679e7aec1ae91d21fd89b09b9f6e6ae4d8772a0b990519662cec0",
               "size": 20213
             },
             {
               "path": "README.md",
-              "sha256": "e3278bf38e9006000be55a148a48738f0707303dba0b5bafebbc20889b9355f1",
-              "size": 10645
+              "sha256": "f14a579418db1de2986a6db862f2486fa4e37faede650909fe0957085672e2c8",
+              "size": 11257
             },
             {
               "path": "helpers/browser.py",
-              "sha256": "5c3aca7fa6ca1954ee5034e96b6d75bb0c39cb628e88a72feeaab6fda39f4566",
-              "size": 83257
+              "sha256": "191320ea92b8b147561b58ddc4ea09988d895fdfaa6c52a0d678b9c55b5a2df4",
+              "size": 85754
             },
             {
               "path": "helpers/browser_daemon.py",

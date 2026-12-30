@@ -33,7 +33,7 @@ while the employee watches a live view. Passwords and one-time codes are typed b
 secret question the employee answers: the model never sees them, the tool refuses any origin but the one
 asked and any field but a password or code field, and a form is submitted only by `browser_submit`
 (CollHive asks first). Programs are deleted when downloaded, by extension and by their first bytes, unless an
-admin allows them. It needs a runner that allows 2 CPUs and 3 GiB. Known limits (a script that posts
+admin allows them. It needs a runner that allows 2 CPUs and 3 GiB. Known limits (a GET form, or a script that posts
 data with fetch, XHR or form.submit() is not caught, the profile does not survive a restart, at most 4 tabs) and the reasons for each size
 are in `workspaces/browser/1.0.0/README.md`.
 

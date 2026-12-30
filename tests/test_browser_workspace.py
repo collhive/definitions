@@ -167,11 +167,13 @@ class FakeCdp:
         self.objects: dict[str, FakeHandle] = {}
         self.guard_installed = 0
         self.guard_removed = 0
-        self.blocked = 0
+        self.blocked = FakeContext.blocked_default
         self.typed_in_frames: list[int] = []
+        self.handlers: dict = {}
 
-    def on(self, *args):
-        pass
+    def on(self, event, handler=None):
+        if handler is not None:
+            self.handlers[event] = handler
 
     def detach(self):
         pass
@@ -227,6 +229,8 @@ class FakeCdp:
 
 
 class FakeContext:
+    blocked_default = 0
+
     def __init__(self, page):
         self.pages = [page]
         self.cdp = FakeCdp(page)
@@ -1153,30 +1157,79 @@ def test_while_a_click_runs_the_guard_is_on_and_it_is_removed_afterwards(tmp_pat
     assert world_names == {browser.GUARD_WORLD}
 
 
-def test_a_submit_the_guard_stopped_ends_the_action_with_the_sentence(tmp_path):
+def test_a_submit_the_guard_stopped_leaves_the_action_done_and_says_so(tmp_path):
     for tool, args in (("tool_click", {"ref": "e1"}), ("tool_type", {"ref": "e1", "text": "x"}),
                        ("tool_select", {"ref": "e1", "option": "a"}), ("tool_check", {"ref": "e1"})):
         handle = FakeHandle(tag="input", type="checkbox", checkable=True, textual=True, select=True, field=True)
         call, session = make_call(page_with(e1=handle), tmp_path)
         session.context.cdp.blocked = 1  # the page-side listener reports one stopped submit
-        with pytest.raises(browser.Refusal) as refusal:
-            getattr(browser, tool)(call, args)
-        assert str(refusal.value) == browser.SUBMIT_BLOCKED, tool
-        assert "nothing was sent" in str(refusal.value) and "browser_submit" in str(refusal.value)
+        result = getattr(browser, tool)(call, args)  # no refusal: what the action did is done
+        assert call.submit_stopped is True and result.get("ok") is not False, tool
+        assert browser.SUBMIT_STOPPED_NOTE in call.notes and "browser_submit" in browser.SUBMIT_STOPPED_NOTE
+        assert "nothing was sent" in browser.SUBMIT_STOPPED_NOTE
         assert session.context.cdp.guard_active == 0, tool
 
 
-def test_fill_secret_and_upload_and_download_are_guarded_too(tmp_path):
+def test_a_secret_that_was_typed_is_reported_filled_even_when_the_page_then_tried_to_submit(tmp_path):
     handle = password_field()
     call, session = make_call(secret_page(handle), tmp_path, stdin=secret_document())
     session.context.cdp.blocked = 1
-    with pytest.raises(browser.Refusal) as refusal:
-        browser.tool_fill_secret(call, {"target": "e1"})
-    assert str(refusal.value) == browser.SUBMIT_BLOCKED and SECRET not in str(refusal.value)
+    result = browser.tool_fill_secret(call, {"target": "e1"})
+    assert result["filled"] is True and handle.typed == [SECRET] and call.submit_stopped
+    assert "is in place" in browser.SUBMIT_STOPPED_NOTE and SECRET not in json.dumps(call.notes, ensure_ascii=False)
+
+
+def test_the_outcome_says_submit_stopped(monkeypatch, tmp_path):
+    handle = FakeHandle(tag="button", type="button", textual=False, field=False)
+    page = page_with(e1=handle)
+    FakeContext.blocked_default = 1
+    try:
+        code, out, err = run_tool(monkeypatch, tmp_path, ["browser_click", "--ref=e1"], page)
+    finally:
+        FakeContext.blocked_default = 0
+    first = json.loads(out.splitlines()[0])
+    assert code == 0 and first["ok"] is True and first["submit_stopped"] is True
+    assert browser.SUBMIT_STOPPED_NOTE in first["notes"]
+
+
+def test_the_request_guard_fails_a_document_request_that_is_not_a_get_and_lets_everything_else_by(tmp_path):
+    handle = FakeHandle(tag="button", type="button", textual=False, field=False)
+    call, session = make_call(page_with(e1=handle), tmp_path)
+    cdp = session.context.cdp
+
+    def click(**kw):
+        for method in ("POST", "GET", "PUT"):
+            cdp.handlers["Fetch.requestPaused"]({"requestId": method, "request": {"method": method}})
+
+    handle.click = click
+    browser.tool_click(call, {"ref": "e1"})
+    sent = [(m, p) for m, p in cdp.sent if m.startswith("Fetch.")]
+    assert sent[0] == ("Fetch.enable", {"patterns": [{"resourceType": "Document", "requestStage": "Request"}]})
+    assert [p["requestId"] for m, p in sent if m == "Fetch.failRequest"] == ["POST", "PUT"]
+    assert [p["requestId"] for m, p in sent if m == "Fetch.continueRequest"] == ["GET"]
+    assert sent[-1][0] == "Fetch.disable"
+    assert call.submit_stopped and browser.SUBMIT_STOPPED_NOTE in call.notes
+
+
+def test_browser_submit_is_never_under_the_request_guard(tmp_path):
+    submit = FakeHandle(tag="button", type="submit", submits=True, textual=False, field=False)
+    call, session = make_call(page_with(e1=submit), tmp_path)
+    browser.tool_submit(call, {"ref": "e1"})
+    assert not [m for m, p in session.context.cdp.sent if m.startswith("Fetch.")]
+
+
+def test_upload_download_and_fill_secret_are_guarded_too():
     source = Path(VERSION / "helpers" / "browser.py").read_text()
-    for name in ("tool_upload", "tool_download"):
+    for name in ("tool_upload", "tool_download", "tool_fill_secret"):
         body = source.split(f"def {name}(")[1].split("\ndef ")[0]
         assert "SubmitGuard(" in body, name
+
+
+def test_the_fixed_overhead_of_a_call_is_the_sum_of_its_parts():
+    assert browser.CALL_OVERHEAD_SECONDS == (
+        browser.DEBUGGER_FETCH_SECONDS + browser.FIRST_MASK_SECONDS + len(browser.FINAL_QUALITIES) * browser.FINAL_TRY_SECONDS
+        + browser.LIVE_STOP_SECONDS + browser.LIVE_TEXT_LINES * browser.LIVE_TEXT_SECONDS)
+    assert browser.CALL_OVERHEAD_SECONDS >= 4 * 5 + 10  # the last picture's four tries and the live view's stop
 
 
 def test_browser_submit_never_has_the_guard_on_during_its_own_click(tmp_path):

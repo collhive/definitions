@@ -420,7 +420,7 @@ def debugger_url(port: int) -> str:
     """The browser's websocket address, asked of the daemon without any proxy."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(f"http://127.0.0.1:{port}/json/version", timeout=5) as response:
+        with opener.open(f"http://127.0.0.1:{port}/json/version", timeout=DEBUGGER_FETCH_SECONDS) as response:
             return json.loads(response.read(65536))["webSocketDebuggerUrl"]
     except (urllib.error.URLError, OSError, ValueError, KeyError):
         raise Refusal(
@@ -513,6 +513,7 @@ class Call:
     def __init__(self, session, settings, notes, live, stdin_reader=None):
         self.session, self.settings, self.notes, self.live = session, settings, notes, live
         self.read_stdin = stdin_reader or (lambda: sys.stdin.read())
+        self.submit_stopped = False
 
     @property
     def action_ms(self) -> int:
@@ -642,10 +643,21 @@ def describe(handle) -> dict:
 SUBMIT_REFUSAL = (
     "That control submits a form, which needs the employee's approval first. Use browser_submit on it instead."
 )
-SUBMIT_BLOCKED = (
-    "That action tried to submit a form, which needs the employee's approval first, so the browser stopped it: "
-    "nothing was sent. Use browser_submit on the form's submit button instead."
+SUBMIT_STOPPED_NOTE = (
+    "The page tried to submit a form during this action. The browser stopped it and nothing was sent; what you did "
+    "is in place (a value you typed is in its field). Use browser_submit on the form's submit button to send it."
 )
+
+# What the fixed parts of a call may take at most; CALL_OVERHEAD_SECONDS is computed from them.
+DEBUGGER_FETCH_SECONDS = 5  # asking the daemon for the browser's address
+FIRST_MASK_SECONDS = 5
+FINAL_QUALITIES = (70, 55, 40, 25)  # live view: the last picture is re-encoded until it fits
+FINAL_TRY_SECONDS = 5
+LIVE_STOP_SECONDS = 10  # the writer thread's join (5) plus the client's exit (5)
+LIVE_TEXT_LINES = 3
+LIVE_TEXT_SECONDS = 3
+CALL_OVERHEAD_SECONDS = (DEBUGGER_FETCH_SECONDS + FIRST_MASK_SECONDS + len(FINAL_QUALITIES) * FINAL_TRY_SECONDS
+                         + LIVE_STOP_SECONDS + LIVE_TEXT_LINES * LIVE_TEXT_SECONDS)
 
 SECRET_WORLD = "collhive-secret"
 GUARD_WORLD = "collhive-guard"
@@ -731,11 +743,15 @@ def secret_in_world(cdp, ref: str, origin: str, value: str) -> str:
 
 
 class SubmitGuard:
-    """For the length of an action, every frame refuses to submit a form (see GUARD_ON_JS). When one tried, the
-    form was not sent, and the action ends with the browser_submit sentence."""
+    """For the length of an action, a form is not sent, two ways: every frame refuses a `submit` event (see
+    GUARD_ON_JS, in an isolated world), and every session fails a request for a document that is not a GET
+    (`Fetch`), which also catches `form.submit()` and a page that hid the event from the listener. A GET document
+    request (a link) and everything else (fetch, XHR, images) go through. When one was stopped the action's own
+    effect stays, and the call says so (SUBMIT_STOPPED_NOTE)."""
 
-    def __init__(self, call, page):
-        self.call, self.page = call, page
+    def __init__(self, call, page, requests: bool = True):
+        self.call, self.page, self.requests = call, page, requests
+        self.blocked_requests = 0
         self.targets: list[tuple] = []  # (session, execution context id)
         self.sessions: list = []
 
@@ -752,6 +768,9 @@ class SubmitGuard:
         done: set[str] = set()
         for cdp in self._sessions():
             self.sessions.append(cdp)
+            if self.requests:
+                cdp.on("Fetch.requestPaused", self._paused(cdp))
+                cdp.send("Fetch.enable", {"patterns": [{"resourceType": "Document", "requestStage": "Request"}]})
             for frame in cdp_frame_list(cdp):
                 if frame["id"] in done:
                     continue
@@ -764,8 +783,21 @@ class SubmitGuard:
                 self.targets.append((cdp, context))
         return self
 
+    def _paused(self, cdp):
+        def handler(event):
+            try:
+                if event["request"]["method"] != "GET":
+                    self.blocked_requests += 1
+                    cdp.send("Fetch.failRequest", {"requestId": event["requestId"], "errorReason": "BlockedByClient"})
+                else:
+                    cdp.send("Fetch.continueRequest", {"requestId": event["requestId"]})
+            except Exception:  # noqa: BLE001 - the request is gone already
+                pass
+
+        return handler
+
     def release(self) -> int:
-        blocked = 0
+        blocked = self.blocked_requests
         for cdp, context in self.targets:
             try:
                 answer = cdp.send("Runtime.evaluate", {"expression": GUARD_OFF_JS, "contextId": context, "returnByValue": True})
@@ -773,6 +805,11 @@ class SubmitGuard:
             except Exception:  # noqa: BLE001 - the page navigated away: its guard went with it
                 continue
         for cdp in self.sessions:
+            if self.requests:
+                try:
+                    cdp.send("Fetch.disable")
+                except Exception:  # noqa: BLE001
+                    pass
             try:
                 cdp.detach()
             except Exception:  # noqa: BLE001
@@ -781,14 +818,21 @@ class SubmitGuard:
         return blocked
 
     def __exit__(self, exc_type, exc, tb):
+        if self.requests:
+            try:
+                self.page.wait_for_timeout(150)  # a request paused just now is handled while the browser is pumped
+            except Exception:  # noqa: BLE001
+                pass
         if self.release():
-            raise Refusal(SUBMIT_BLOCKED)
+            self.call.submit_stopped = True
+            if SUBMIT_STOPPED_NOTE not in self.call.notes:
+                self.call.notes.append(SUBMIT_STOPPED_NOTE)
         return False
 
 
 def clear_guards(call, page) -> None:
     """Remove a guard that a killed call left behind (browser_submit starts with this)."""
-    guard = SubmitGuard(call, page)
+    guard = SubmitGuard(call, page, requests=False)
     try:
         guard.__enter__()  # installing replaces any old listener...
     finally:
@@ -844,7 +888,7 @@ class LiveView:
         if not (self.enabled and self.text_on):
             return
         try:
-            subprocess.run([self.client, "text", line[:300]], timeout=3, stdin=subprocess.DEVNULL,
+            subprocess.run([self.client, "text", line[:300]], timeout=LIVE_TEXT_SECONDS, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         except (OSError, subprocess.SubprocessError):
             pass
@@ -939,9 +983,9 @@ class LiveView:
         """One last picture of the page as it is: JPEG, re-encoded smaller until it fits the limit."""
         if not (self.enabled and self.frames_on) or page is None:
             return
-        for quality in (70, 55, 40, 25):
+        for quality in FINAL_QUALITIES:
             try:
-                data = page.screenshot(type="jpeg", quality=quality, timeout=5000)
+                data = page.screenshot(type="jpeg", quality=quality, timeout=FINAL_TRY_SECONDS * 1000)
             except Exception:  # noqa: BLE001
                 return
             if len(data) <= self.max_bytes:
@@ -952,10 +996,10 @@ class LiveView:
         self._stop_cast()
         if self._thread is not None:
             self._queue.put(None)
-            self._thread.join(timeout=5)
+            self._thread.join(timeout=LIVE_STOP_SECONDS / 2)
             try:
                 self._proc.stdin.close()
-                self._proc.wait(timeout=5)
+                self._proc.wait(timeout=LIVE_STOP_SECONDS / 2)
             except (OSError, subprocess.SubprocessError):
                 try:
                     self._proc.kill()
@@ -1745,7 +1789,6 @@ TOOLS = {
     "browser_wait_for": tool_wait_for, "browser_tabs": tool_tabs, "browser_back": tool_back,
     "browser_download": tool_download, "browser_upload": tool_upload, "browser_deliver": tool_deliver,
 }
-CALL_OVERHEAD_SECONDS = 25  # connecting, the live view's start and stop, the first mask
 
 
 def worst_case_seconds(tool: str, settings: dict) -> float:
@@ -1840,6 +1883,8 @@ def run(argv: list[str], environ=None) -> int:
                 text = None
                 if isinstance(outcome, tuple):
                     outcome, text = outcome
+                if call.submit_stopped:
+                    outcome["submit_stopped"] = True
                 live.final(session.current())
             finally:
                 live.stop()

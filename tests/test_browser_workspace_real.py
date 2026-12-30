@@ -662,7 +662,8 @@ def test_a_script_that_requests_a_submit_on_change_is_stopped_by_the_guard(daemo
         "check": daemon.tool("browser_check", f"--ref={ref(page, 'checkbox')}", "--state=checked"),
     }
     for kind, result in stopped.items():
-        assert not result.ok and "nothing was sent" in result.error and "browser_submit" in result.error, (kind, result.stdout)
+        assert result.ok and result.data["submit_stopped"] is True, (kind, result.stdout)
+        assert any("nothing was sent" in n and "browser_submit" in n for n in result.data["notes"]), (kind, result.stdout)
     assert not posted(server, "/onchange")
     # the guard is off again afterwards: browser_submit (Enter in a field) goes through
     field = ref(read(daemon), r'textbox')
@@ -695,10 +696,42 @@ def test_the_page_cannot_remove_the_guard(daemon, server):
     server.hits.clear()
     page = read(daemon)
     result = daemon.tool("browser_select", f"--ref={ref(page, 'select')}", "--option=b")
-    assert not result.ok and not posted(server, "/onchange")
+    assert result.data["submit_stopped"] is True and not posted(server, "/onchange")
     # a second call finds it installed afresh, not toggled off by the first
     again = daemon.tool("browser_select", f"--ref={ref(read(daemon), 'select')}", "--option=a")
-    assert not again.ok and not posted(server, "/onchange")
+    assert again.data["submit_stopped"] is True and not posted(server, "/onchange")
+
+
+def test_a_one_time_code_that_the_page_submits_by_itself_is_reported_filled(daemon, server):
+    open_page(daemon, f"{server.base}/otp_autosubmit.html")
+    server.hits.clear()
+    code = ref(read(daemon), r"textbox")
+    result = daemon.tool("browser_fill_secret", f"--target={code}", stdin=daemon.secret_stdin("482916", server.base))
+    assert result.ok and result.data["filled"] is True and result.data["submit_stopped"] is True, result.stdout
+    assert any("is in place" in n and "browser_submit" in n for n in result.data["notes"])
+    assert "482916" not in result.everything and not posted(server, "/otp")
+    assert "(filled)" in read(daemon)
+    sent = daemon.tool("browser_submit", f"--ref={code}")  # the employee-approved submit sends what is in the field
+    assert sent.ok and posted(server, "/otp") and server.posts[-1]["code"] == "482916"
+
+
+def test_a_form_submit_call_and_a_hidden_submit_event_reach_no_server(daemon, server):
+    """`form.submit()` raises no submit event, and a page's own capturing listener can hide the event from ours: the
+    request guard stops both at the network."""
+    for page_name, path in (("formsubmit.html", "/fsubmit"), ("preempt.html", "/preempt")):
+        open_page(daemon, f"{server.base}/{page_name}")
+        server.hits.clear()
+        result = daemon.tool("browser_select", f"--ref={ref(read(daemon), 'select')}", "--option=b")
+        assert result.ok and result.data["submit_stopped"] is True, (page_name, result.stdout)
+        time.sleep(0.5)
+        assert not posted(server, path), page_name
+        assert daemon.tool("browser_read").ok  # the tab is still a page of the site, not an error page
+
+
+def test_an_ordinary_link_still_navigates_under_the_request_guard(daemon, server):
+    open_page(daemon, f"{server.base}/login.html")
+    result = daemon.tool("browser_click", f"--ref={ref(read(daemon), 'link \"Another page\"')}")
+    assert result.ok and result.data["title"] == "Other page" and "submit_stopped" not in result.data
 
 
 # --- ticking and unticking ---------------------------------------------------------------------------------------
