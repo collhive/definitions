@@ -1,0 +1,573 @@
+kind: workspace
+id: browser
+name: Browser automation workspace
+description: >-
+  A real Chromium (Debian's package) that the assistant drives step by step: open a page, read it, click, type, choose, submit, take screenshots, download and upload files. The employee watches it live. Each conversation gets its own browser, and its tabs and cookies last for the session. Passwords and one-time codes come from the employee through a secret question and are typed without the assistant seeing them. Reaches any public website through the egress proxy unless an administrator limits the sites in Studio.
+version: 1.0.0
+requires:
+  definition_schema: 7
+base_image: debian:trixie-slim
+packages:
+- chromium
+- fonts-liberation
+- fonts-noto-core
+- fonts-noto-cjk
+- fonts-noto-color-emoji
+python_enabled: true
+pip_packages:
+- playwright==1.64.1
+internet_access: true
+exec_tool_enabled: false
+idle_timeout_seconds: 1800
+max_lifetime_seconds: 14400
+max_instances: 4
+cpus: 2
+memory_mib: 3072
+work_mib: 2048
+stream:
+  max_fps: 5
+  max_frame_bytes: 524288
+helpers:
+- path: browser.py
+  sha256: 191320ea92b8b147561b58ddc4ea09988d895fdfaa6c52a0d678b9c55b5a2df4
+  size: 85754
+- path: browser_daemon.py
+  sha256: e8b4c37aa182bf2f6fb77cac1dcade26ceced9189e8dd9d500d5a42ccc62c887
+  size: 9300
+daemons:
+- name: browser
+  command:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser_daemon.py
+  ready:
+    command:
+    - /opt/collhive/python/bin/python3
+    - /opt/collhive/definition/browser_daemon.py
+    - --ready
+    timeout_seconds: 60
+  restart: on_failure
+  memory_mib: 2048
+  max_processes: 192
+settings:
+- name: ALLOW_EXECUTABLE_DOWNLOADS
+  label: Allow executable downloads
+  help: >-
+    Off: a download that is a program (by its extension or its first bytes, so renaming does not help) is deleted and never delivered. On: programs are delivered like any other file. Archives are always allowed and are not inspected.
+  type: boolean
+  default: false
+- name: MAX_DOWNLOAD_MB
+  label: Largest download (MB)
+  help: A download over this size is cancelled and deleted. CollHive itself delivers at most 32 MiB per file and 64 MiB per answer,
+    and the sandbox's /work space bounds what can be held at all.
+  type: integer
+  default: 50
+  min: 1
+  max: 2000
+- name: MAX_DOWNLOADS_PER_CALL
+  label: Most downloads per call
+  help: Downloads beyond this number in one tool call are deleted. CollHive delivers at most 10 files per answer.
+  type: integer
+  default: 10
+  min: 1
+  max: 100
+- name: PAGE_LOAD_TIMEOUT_SECONDS
+  label: Page load timeout (seconds)
+  help: How long opening a page, going back, or starting a download may take before the assistant is told it is slow.
+  type: integer
+  default: 30
+  min: 5
+  max: 300
+- name: ACTION_TIMEOUT_SECONDS
+  label: Action timeout (seconds)
+  help: How long a click, typing, choosing or waiting for an element may take before the assistant is told it did not work.
+  type: integer
+  default: 15
+  min: 1
+  max: 120
+- name: DELIVER_DOWNLOADS
+  label: Deliver downloads automatically
+  help: >-
+    On: a download that passes the checks is sent to the employee as a file in the chat. Off: it stays in the workspace (/work/downloads) and the assistant can deliver it with browser_deliver or describe it.
+  type: boolean
+  default: true
+tools:
+- name: browser_open
+  description: >-
+    Opens a web page (an http or https address) in the browser's current tab, or in a new tab with new_tab=true (at
+    most 4 tabs are open at once). Tabs, cookies and logins last for the whole session, and the employee watches the
+    browser live. The result gives the page's url, origin, title and tab number. Then call browser_read to see what is
+    on the page. An address that is a file to download is not a page: use browser_download for it.
+  input_schema:
+    type: object
+    properties:
+      url:
+        type: string
+        description: The address to open, starting with http:// or https://.
+        minLength: 1
+        maxLength: 2048
+      new_tab:
+        type: boolean
+        description: Open it in a new tab (it becomes the current tab) instead of the current one.
+        default: false
+    required:
+    - url
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_open
+  - --url={url}
+  - when: new_tab
+    tokens:
+    - --new-tab
+  timeout_seconds: 480
+  live_view: true
+  read_only: false
+- name: browser_read
+  description: >-
+    Reads the current page. mode=snapshot (the default) lists what is on the page as text and every element you can
+    act on with a ref such as e12 (links, buttons, text fields, boxes, lists, file inputs), for example
+    `[e5] textbox "Email" type=email (empty)`; give that ref to browser_click, browser_type, browser_select,
+    browser_check, browser_submit, browser_fill_secret, browser_upload or browser_download. Refs last until the next
+    browser_read of the page, so read again after the page changed. mode=text gives only the text the page shows.
+    A password or one-time-code field never shows its value, only (filled) or (empty). The result also gives the
+    page's origin, which browser_fill_secret needs. Output is cut at max_chars and says so; pass offset to read on.
+  input_schema:
+    type: object
+    properties:
+      mode:
+        type: string
+        description: snapshot lists the elements with refs; text is only the page's text.
+        enum:
+        - snapshot
+        - text
+        default: snapshot
+      max_chars:
+        type: integer
+        description: The most characters to return.
+        minimum: 500
+        maximum: 60000
+        default: 12000
+      offset:
+        type: integer
+        description: The character to start at, to read on after a cut.
+        minimum: 0
+        default: 0
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_read
+  - --mode={mode}
+  - --max-chars={max_chars}
+  - --offset={offset}
+  timeout_seconds: 420
+  live_view: true
+  read_only: true
+- name: browser_screenshot
+  description: >-
+    Takes a PNG of the current page (the visible part, or the whole page with full_page=true) or of one element (ref),
+    and saves it so the employee gets it with your answer. One-time-code fields are masked in it. Use it to show the
+    employee what the page looks like; to read the page yourself use browser_read.
+  input_schema:
+    type: object
+    properties:
+      ref:
+        type: string
+        description: A ref from browser_read, to photograph one element only.
+        pattern: ^e[0-9]{1,6}$
+      full_page:
+        type: boolean
+        description: The whole page and not only what is on screen (ignored with ref).
+        default: false
+      name:
+        type: string
+        description: The file name to save it as.
+        default: screenshot.png
+        maxLength: 120
+        x-collhive-allow-leading-dash: true
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_screenshot
+  - --name={name}
+  - when: ref
+    tokens:
+    - --ref={ref}
+  - when: full_page
+    tokens:
+    - --full-page
+  timeout_seconds: 420
+  live_view: true
+  read_only: true
+- name: browser_click
+  description: >-
+    Clicks an element: give its ref from browser_read, or its visible text (and, to tell two apart, its role). A click
+    that would submit a form (a submit button, an image button, a button tied to a form, a label or a wrapper of one) is
+    refused or stopped; use browser_submit for those, which asks the employee first. If the click opens a new tab, that
+    tab becomes the current one and the result says so. If it starts a file download, the file is checked and delivered
+    as browser_download would, and listed in the result. After a click that changed the page, call browser_read again.
+  input_schema:
+    type: object
+    properties:
+      ref:
+        type: string
+        description: A ref from the last browser_read.
+        pattern: ^e[0-9]{1,6}$
+      text:
+        type: string
+        description: The visible text of the element, when you have no ref. It must match exactly one visible element.
+        maxLength: 200
+        x-collhive-allow-leading-dash: true
+      role:
+        type: string
+        description: With text, the kind of element (to tell a link from a button with the same text).
+        enum:
+        - button
+        - link
+        - checkbox
+        - radio
+        - tab
+        - menuitem
+        - option
+        - switch
+        - combobox
+        - textbox
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_click
+  - when: ref
+    tokens:
+    - --ref={ref}
+  - when: text
+    tokens:
+    - --text={text}
+  - when: role
+    tokens:
+    - --role={role}
+  timeout_seconds: 660
+  live_view: true
+- name: browser_type
+  description: >-
+    Types text into a text field or text area (ref from browser_read), replacing what it held; with append=true the
+    text is added at the end. It never presses Enter: to send a form use browser_submit. It refuses a password,
+    one-time-code or card field: those are filled with browser_fill_secret, so that you never see the value.
+  input_schema:
+    type: object
+    properties:
+      ref:
+        type: string
+        description: The ref of the field.
+        pattern: ^e[0-9]{1,6}$
+      text:
+        type: string
+        description: The text to type.
+        maxLength: 10000
+        x-collhive-allow-leading-dash: true
+      append:
+        type: boolean
+        description: Add to the end instead of replacing.
+        default: false
+    required:
+    - ref
+    - text
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_type
+  - --ref={ref}
+  - --text={text}
+  - when: append
+    tokens:
+    - --append
+  timeout_seconds: 540
+  live_view: true
+- name: browser_select
+  description: >-
+    Chooses an option of a select list (ref from browser_read, which lists its options; the chosen one is marked *).
+    Give the option's value or its visible label. A custom menu made of ordinary elements is not a select list: click it.
+  input_schema:
+    type: object
+    properties:
+      ref:
+        type: string
+        description: The ref of the select list.
+        pattern: ^e[0-9]{1,6}$
+      option:
+        type: string
+        description: The option's value or visible label.
+        maxLength: 500
+        x-collhive-allow-leading-dash: true
+    required:
+    - ref
+    - option
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_select
+  - --ref={ref}
+  - --option={option}
+  timeout_seconds: 660
+  live_view: true
+- name: browser_check
+  description: >-
+    Ticks or unticks a checkbox, or ticks a radio button (ref from browser_read, which shows [checked] or [unchecked]).
+    A radio button cannot be unticked; tick another of its group.
+  input_schema:
+    type: object
+    properties:
+      ref:
+        type: string
+        description: The ref of the checkbox or radio button.
+        pattern: ^e[0-9]{1,6}$
+      state:
+        type: string
+        description: checked to tick it (the default), unchecked to untick it.
+        enum:
+        - checked
+        - unchecked
+        default: checked
+    required:
+    - ref
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_check
+  - --ref={ref}
+  - --state={state}
+  timeout_seconds: 540
+  live_view: true
+- name: browser_submit
+  description: >-
+    Submits a form: clicks its submit button (ref of a button that browser_read marks "(submits a form)"), or presses
+    Enter in one of its fields (ref of the field). Because it sends what was typed to the site, it asks the employee
+    to approve first (unless the workspace's administrator turned asking off). Use it also for a login: fill the fields,
+    then submit. Afterwards call browser_read to see the result. Any other action (a click, typing, ticking a box)
+    that would submit a form is stopped by the browser and nothing is sent. A page that sends data from its own scripts
+    (fetch, XHR, form.submit()) cannot be told from an ordinary click, so browser_click does not ask for it.
+  input_schema:
+    type: object
+    properties:
+      ref:
+        type: string
+        description: The ref of the submit button, or of a field of the form.
+        pattern: ^e[0-9]{1,6}$
+    required:
+    - ref
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_submit
+  - --ref={ref}
+  timeout_seconds: 660
+  live_view: true
+  destructive: true
+- name: browser_fill_secret
+  description: >-
+    Types a password or a one-time code into a field WITHOUT you ever seeing it. How to use it: (1) browser_read the
+    page and find the ref of the field: a password field reads `(password)`, a one-time-code field reads
+    `(one-time code or card field)`. (2) Ask the employee with ask_user, passing secret {label: "Password for your
+    example.com account", tool: "browser_fill_secret", origin: "<the page's origin>"} and no options. The origin is
+    the page's origin exactly as browser_read or browser_open printed it in its result (for example https://example.com
+    or https://login.example.com:8443): scheme, host and port, no path. (3) ask_user returns {secret: "secret:N", ...}:
+    call this tool with target = the field's ref and secret = exactly that "secret:N", nothing else. The value is typed
+    only into a password field or a field marked as a one-time code, and only if the page and its frame are on the very
+    origin you asked with; otherwise nothing is typed and you are told why. It is never shown to you, and it lasts only
+    for this turn: ask again in a later turn. Then press the form's button with browser_submit.
+  input_schema:
+    type: object
+    properties:
+      target:
+        type: string
+        description: The ref of the password or one-time-code field.
+        pattern: ^e[0-9]{1,6}$
+      secret:
+        type: string
+        description: The placeholder ("secret:N") that ask_user returned for the question asked with this tool and the page's origin.
+        x-collhive-secret: true
+    required:
+    - target
+    - secret
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_fill_secret
+  - --target={target}
+  timeout_seconds: 540
+  live_view: true
+- name: browser_wait_for
+  description: >-
+    Waits for something on the current page: text to appear (text), an element from browser_read to become visible
+    (ref), or the page to be quiet (idle=true: no network traffic for a moment). It stops when all of them hold, or says
+    it timed out after timeout_seconds. Use it after a click or submit on a page that loads slowly.
+  input_schema:
+    type: object
+    properties:
+      text:
+        type: string
+        description: Text that must appear somewhere on the page.
+        maxLength: 200
+        x-collhive-allow-leading-dash: true
+      ref:
+        type: string
+        description: A ref that must become visible.
+        pattern: ^e[0-9]{1,6}$
+      idle:
+        type: boolean
+        description: Wait until the page has been quiet for a moment.
+        default: false
+      timeout_seconds:
+        type: integer
+        description: How long to wait. Absent, the workspace's action timeout.
+        minimum: 1
+        maximum: 120
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_wait_for
+  - when: text
+    tokens:
+    - --text={text}
+  - when: ref
+    tokens:
+    - --ref={ref}
+  - when: idle
+    tokens:
+    - --idle
+  - when: timeout_seconds
+    tokens:
+    - --timeout-seconds={timeout_seconds}
+  timeout_seconds: 420
+  live_view: true
+  read_only: true
+- name: browser_tabs
+  description: >-
+    Lists the open tabs (numbered from 1, the current one marked), switches to one (action=switch, tab=N) or closes one
+    (action=close, tab=N). The last tab cannot be closed. Pages that open in a new tab by themselves become the current
+    tab; use this to go back to the earlier one.
+  input_schema:
+    type: object
+    properties:
+      action:
+        type: string
+        description: list, switch or close.
+        enum:
+        - list
+        - switch
+        - close
+        default: list
+      tab:
+        type: integer
+        description: The tab number, for switch and close.
+        minimum: 1
+        maximum: 1000
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_tabs
+  - --action={action}
+  - when: tab
+    tokens:
+    - --tab={tab}
+  timeout_seconds: 420
+  live_view: true
+- name: browser_back
+  description: >-
+    Goes back (or forward) one page in the current tab's history, as the browser's back button does.
+  input_schema:
+    type: object
+    properties:
+      direction:
+        type: string
+        description: back or forward.
+        enum:
+        - back
+        - forward
+        default: back
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_back
+  - --direction={direction}
+  timeout_seconds: 480
+  live_view: true
+- name: browser_download
+  description: >-
+    Downloads a file. Give the ref of a link or button that starts a download (from browser_read), or a url to fetch
+    in this browser's session (its cookies and logins apply). With neither, it collects files that a click already
+    started. Each file is checked first: its size and the number of files against the workspace's limits, and a
+    program (an executable, found by its extension or its first bytes) is deleted and refused unless an administrator
+    allowed programs. A passing file is sent to the employee with your answer, or, when the workspace keeps them,
+    stays in /work/downloads (send it with browser_deliver). A file name from the site is cleaned up and made unique.
+    An address that is a web page and not a file is not downloaded: open it with browser_open.
+  input_schema:
+    type: object
+    properties:
+      ref:
+        type: string
+        description: A link or button that starts a download.
+        pattern: ^e[0-9]{1,6}$
+      url:
+        type: string
+        description: The address of a file, starting with http:// or https://.
+        maxLength: 2048
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_download
+  - when: ref
+    tokens:
+    - --ref={ref}
+  - when: url
+    tokens:
+    - --url={url}
+  timeout_seconds: 1020
+  live_view: true
+- name: browser_upload
+  description: >-
+    Puts a file into a file input of the page (ref of a "file input" line from browser_read). The file must be in
+    /work/in: bring an attachment the employee sent there with import_attachment first. It then behaves as if the
+    employee had chosen the file; submit the form afterwards with browser_submit. Files up to 25 MB.
+  input_schema:
+    type: object
+    properties:
+      ref:
+        type: string
+        description: The ref of the file input.
+        pattern: ^e[0-9]{1,6}$
+      path:
+        type: string
+        description: The file, for example /work/in/report.pdf.
+        maxLength: 500
+        x-collhive-allow-leading-dash: true
+    required:
+    - ref
+    - path
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_upload
+  - --ref={ref}
+  - --path={path}
+  timeout_seconds: 540
+  live_view: true
+- name: browser_deliver
+  description: >-
+    Sends a downloaded file that the workspace kept (in /work/downloads, when "Deliver downloads automatically" is
+    off) to the employee with your answer. Give its name as the download result printed it.
+  input_schema:
+    type: object
+    properties:
+      name:
+        type: string
+        description: The file's name in /work/downloads.
+        minLength: 1
+        maxLength: 200
+        x-collhive-allow-leading-dash: true
+    required:
+    - name
+  argv_template:
+  - /opt/collhive/python/bin/python3
+  - /opt/collhive/definition/browser.py
+  - browser_deliver
+  - --name={name}
+  timeout_seconds: 60

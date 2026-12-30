@@ -1,0 +1,6 @@
+<!doctype html><html><head><title>On change</title></head><body>
+<form id="f" method="post" action="/onchange">
+<select id="s" name="s" onchange="this.form.requestSubmit()"><option value="a">A</option><option value="b">B</option></select>
+<input id="t" name="t" type="text" onchange="this.form.requestSubmit()">
+<input id="c" name="c" type="checkbox" onchange="this.form.requestSubmit()"> <label for="c">Box</label>
+</form></body></html>

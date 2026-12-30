@@ -1,0 +1,3 @@
+<!doctype html><html><head><title>Delayed download</title></head><body>
+<button id="go" type="button" onclick="setTimeout(function () { const a = document.createElement('a'); a.href = '/files/a.txt'; a.download = ''; document.body.appendChild(a); a.click(); }, 4000)">Download later</button>
+</body></html>

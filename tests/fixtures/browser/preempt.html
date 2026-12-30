@@ -1,0 +1,4 @@
+<!doctype html><html><head><title>Preempt</title></head><body>
+<script>window.addEventListener('submit', e => e.stopImmediatePropagation(), true);</script>
+<form method="post" action="/preempt"><select name="c" onchange="this.form.requestSubmit()"><option value="a">A</option><option value="b">B</option></select></form>
+</body></html>

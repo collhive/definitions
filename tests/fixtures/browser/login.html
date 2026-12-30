@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sign in</title></head>
+<body>
+<h1>Sign in to Example</h1>
+<form id="login" method="post" action="/login">
+  <label for="user">Email</label>
+  <input id="user" name="user" type="email" autocomplete="username">
+  <label for="pw">Password</label>
+  <input id="pw" name="password" type="password" autocomplete="current-password">
+  <label for="note">Comment</label>
+  <input id="note" name="note" type="text">
+  <label for="code">One-time code</label>
+  <input id="code" name="code" type="text" autocomplete="one-time-code" inputmode="numeric">
+  <button id="go" type="submit">Sign in</button>
+</form>
+<p><a id="other" href="/other.html">Another page</a></p>
+<button id="plain" type="button" onclick="document.getElementById('out').textContent='clicked'">Plain button</button>
+<span id="out"></span>
+</body></html>

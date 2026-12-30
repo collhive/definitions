@@ -26,6 +26,17 @@ either of them: helpers/<path>   (optional helper files, see below)
 `schema/definition.v1.json` is the JSON Schema every `definition.yaml` is validated against. It is
 generated from CollHive's own models and copied here.
 
+## The browser workspace
+
+`workspaces/browser` is a Chromium that the model drives (open, read, click, type, download, upload, tabs)
+while the employee watches a live view. Passwords and one-time codes are typed by a dedicated tool from a
+secret question the employee answers: the model never sees them, the tool refuses any origin but the one
+asked and any field but a password or code field, and a form is submitted only by `browser_submit`
+(CollHive asks first). Programs are deleted when downloaded, by extension and by their first bytes, unless an
+admin allows them. It needs a runner that allows 2 CPUs and 3 GiB. Known limits (a page's own script can still send data with fetch or XHR, with form.submit() on a GET form,
+or from a frame or tab it opens during an action; the profile does not survive a restart; at most 4 tabs) and the reasons for each size
+are in `workspaces/browser/1.0.0/README.md`.
+
 ## Importing
 
 **By adding this repository as a source** (needs the backend to reach the internet):
