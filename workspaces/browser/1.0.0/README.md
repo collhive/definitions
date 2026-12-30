@@ -18,12 +18,12 @@ program of the sandbox can read it and nothing of it is delivered.
 | `browser_open` | Opens an address (http or https only), in this tab or a new one. |
 | `browser_read` | The page as numbered elements (`e3`, `e4`, ...) or as text; the value of a password, code or card field is shown as `(filled)` or `(empty)`. Prints the page's origin. |
 | `browser_screenshot` | A PNG of the page or of one element, sent to the employee. |
-| `browser_click` | Clicks an element. **Refuses a control that submits a form**: use `browser_submit`. |
+| `browser_click` | Clicks an element. **Refuses a control that submits a form** (also through its label, or a wrapper around it): use `browser_submit`. A click that starts a download is followed to the end and the file checked like `browser_download` does. |
 | `browser_type` | Fills a text field. Never presses Enter. Refuses password, code and card fields. |
-| `browser_select`, `browser_check` | Choose an option; tick or untick. |
+| `browser_select`, `browser_check` | Choose an option; tick (`state=checked`, the default) or untick (`state=unchecked`). |
 | `browser_submit` | Submits a form (click on its submit control, or Enter in a field of the form). Marked destructive, so CollHive asks the employee first. |
 | `browser_fill_secret` | Types a secret the employee gave into a password or one-time-code field. See below. |
-| `browser_wait_for` | Waits for text, an address or a quiet page. |
+| `browser_wait_for` | Waits for text to appear, an element (a ref) to become visible, or the page to be quiet. |
 | `browser_tabs`, `browser_back` | List, switch and close tabs (at most 4); history back and forward. |
 | `browser_download` | Downloads a file (by clicking a link, by address, or what a click already started). |
 | `browser_upload` | Puts a file the employee attached (`/work/in`) into a file input. |
@@ -41,8 +41,16 @@ standard input only: never in a command line, an environment variable or a file.
 
 - refuses a field that is not a password or a one-time-code field (type `password`, `autocomplete="one-time-code"`),
   and refuses to type unless the page and **every frame above the field** are on exactly the origin the
-  employee was told (scheme, host and port). The check is made again inside the page in the same step as
+  employee was told (scheme, host and port). That check uses the browser's own record of the frames
+  (Playwright's and Chromium's, never what a page's script reports), and runs **before** the value is sent
+  anywhere; an `about:blank`, `srcdoc` or `data:` frame has no such address and is refused. The value is then
+  typed from an **isolated world** of that frame (`Page.createIsolatedWorld`, `Runtime.callFunctionOn`, the
+  value as a plain argument): the page's scripts have their own copies of every built-in, so a page that
+  overrides `Array.prototype.push` or puts a setter on `Object.prototype` sees nothing. The same isolated
+  function checks the field's kind, the frame's origin and every ancestor's origin again, in the same step as
   the typing, so a navigation between the check and the typing cannot send the secret elsewhere;
+- marks the field it typed into (`data-collhive-secret`): `browser_read` shows it as `(filled)` and masks it
+  whatever its type becomes afterwards (a "show password" button), and `browser_type` refuses it;
 - masks one-time-code fields (`-webkit-text-security: disc`, applied through the page's style objects so a
   strict content security policy cannot block it) before anything is typed, so a screenshot or the live
   view shows dots, never digits;
@@ -55,7 +63,7 @@ standard input only: never in a command line, an environment variable or a file.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Allow executable downloads (`ALLOW_EXECUTABLE_DOWNLOADS`) | off | Programs and scripts are deleted when downloaded. A file is a program by its extension (`exe`, `msi`, `dll`, `bat`, `ps1`, `sh`, `jar`, `deb`, `apk`, ...) **or** by its first bytes (Windows PE, ELF, Mach-O, `#!` scripts), so a renamed program is still caught. Archives are not opened. |
+| Allow executable downloads (`ALLOW_EXECUTABLE_DOWNLOADS`) | off | Programs and scripts are deleted when downloaded. A file is a program by its extension (`exe`, `msi`, `dll`, `bat`, `ps1`, `sh`, `jar`, `deb`, `apk`, ...) **or** by its first bytes (Windows PE, ELF, Mach-O, `#!` scripts), so a renamed program is still caught. Archives and disc images (`.iso`, `.img`) are not opened. Besides the common program extensions, the shortcut and launcher kinds that run something (`url`, `msc`, `chm`, `application`, `pif`, `scf`, `gadget`, `workflow`) count as programs, and trailing dots and spaces in a name do not hide an extension. |
 | Largest download (MB) | 50 (1 to 2000) | A larger download is cancelled while it streams, or deleted. |
 | Most downloads per call (`MAX_DOWNLOADS_PER_CALL`) | 10 (1 to 100) | The rest of a call's downloads are deleted. CollHive itself delivers at most 10 files, 32 MiB each and 64 MiB per answer. |
 | Page load timeout (seconds) | 30 (5 to 300) | |
@@ -94,9 +102,19 @@ re-encoded smaller or dropped. The live view is for watching: the employee canno
 
 ## Known limits
 
-- **A click handler that sends data is not caught.** `browser_click` refuses submit controls; a `div`
-  with a script that posts a form is clicked like any other element. `browser_click` is treated as a write
-  by CollHive's ask-before-running rule (workspace default), which is the safeguard there.
+- **Only a form submission is guarded.** While a click, typing, a choice, a tick, an upload or a download
+  runs, every frame refuses to submit a form (a `submit` listener installed from an isolated world, so the page
+  cannot remove it; nothing is sent, and the call says so). A page that sends data some other way,
+  `form.submit()`, `fetch` or XHR from its scripts, cannot be told from an ordinary click: `browser_click` is
+  a write for CollHive's ask-before-running rule (workspace default), which is the safeguard there. A page that
+  registers its own capturing `submit` listener first and stops the event can also hide a submission from the
+  guard.
+- Downloads are denied by the browser unless a tool is watching (`download_restrictions`), so a page cannot
+  download between calls, with no size limit; a click or submit follows a download it started for at most a
+  minute (use `browser_download` for a longer one).
+- The browser's private profile can hold what was typed, one-time codes included, in its `Sessions` file
+  (restoring tabs). The file is readable only by the browser's own user and is gone at a restart; passwords
+  are not stored anywhere. The site's own scripts may copy a value elsewhere on its page.
 - The profile (cookies, logins) is lost when the daemon restarts or the session ends.
 - At most 4 tabs. JavaScript dialogs (alert, confirm) are not handled by a tool, no extensions, no printing.
 - Uploads are limited to 25 MB and to files in `/work/in`.

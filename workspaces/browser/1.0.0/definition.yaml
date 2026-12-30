@@ -29,11 +29,11 @@ stream:
   max_frame_bytes: 524288
 helpers:
 - path: browser.py
-  sha256: a0cb0797a2a9e0be066b7041d15f80b8eb29241fca0d4ecbe59be29f4618386a
-  size: 71654
+  sha256: 5c3aca7fa6ca1954ee5034e96b6d75bb0c39cb628e88a72feeaab6fda39f4566
+  size: 83257
 - path: browser_daemon.py
-  sha256: c92e8e45b75ae43458baa3c74b21475ab2ff08c296f6848d51af5d23898a1ff6
-  size: 9264
+  sha256: e8b4c37aa182bf2f6fb77cac1dcade26ceced9189e8dd9d500d5a42ccc62c887
+  size: 9300
 daemons:
 - name: browser
   command:
@@ -119,7 +119,7 @@ tools:
   - when: new_tab
     tokens:
     - --new-tab
-  timeout_seconds: 420
+  timeout_seconds: 480
   live_view: true
   read_only: false
 - name: browser_read
@@ -159,7 +159,7 @@ tools:
   - --mode={mode}
   - --max-chars={max_chars}
   - --offset={offset}
-  timeout_seconds: 240
+  timeout_seconds: 420
   live_view: true
   read_only: true
 - name: browser_screenshot
@@ -195,16 +195,16 @@ tools:
   - when: full_page
     tokens:
     - --full-page
-  timeout_seconds: 240
+  timeout_seconds: 420
   live_view: true
   read_only: true
 - name: browser_click
   description: >-
     Clicks an element: give its ref from browser_read, or its visible text (and, to tell two apart, its role). A click
-    that would submit a form (a submit button, an image button, a button tied to a form) is refused; use browser_submit
-    for those, which asks the employee first. If the click opens a new tab, that tab becomes the current one and the
-    result says so. If it starts a file download, call browser_download with no arguments to collect the file. After a
-    click that changed the page, call browser_read again.
+    that would submit a form (a submit button, an image button, a button tied to a form, a label or a wrapper of one) is
+    refused or stopped; use browser_submit for those, which asks the employee first. If the click opens a new tab, that
+    tab becomes the current one and the result says so. If it starts a file download, the file is checked and delivered
+    as browser_download would, and listed in the result. After a click that changed the page, call browser_read again.
   input_schema:
     type: object
     properties:
@@ -244,7 +244,7 @@ tools:
   - when: role
     tokens:
     - --role={role}
-  timeout_seconds: 480
+  timeout_seconds: 600
   live_view: true
 - name: browser_type
   description: >-
@@ -279,7 +279,7 @@ tools:
   - when: append
     tokens:
     - --append
-  timeout_seconds: 180
+  timeout_seconds: 540
   live_view: true
 - name: browser_select
   description: >-
@@ -306,7 +306,7 @@ tools:
   - browser_select
   - --ref={ref}
   - --option={option}
-  timeout_seconds: 180
+  timeout_seconds: 660
   live_view: true
 - name: browser_check
   description: >-
@@ -319,10 +319,13 @@ tools:
         type: string
         description: The ref of the checkbox or radio button.
         pattern: ^e[0-9]{1,6}$
-      checked:
-        type: boolean
-        description: true to tick it, false to untick it.
-        default: true
+      state:
+        type: string
+        description: checked to tick it (the default), unchecked to untick it.
+        enum:
+        - checked
+        - unchecked
+        default: checked
     required:
     - ref
   argv_template:
@@ -330,18 +333,17 @@ tools:
   - /opt/collhive/definition/browser.py
   - browser_check
   - --ref={ref}
-  - when: checked
-    tokens:
-    - --checked
-  timeout_seconds: 180
+  - --state={state}
+  timeout_seconds: 540
   live_view: true
 - name: browser_submit
   description: >-
     Submits a form: clicks its submit button (ref of a button that browser_read marks "(submits a form)"), or presses
     Enter in one of its fields (ref of the field). Because it sends what was typed to the site, it asks the employee
     to approve first (unless the workspace's administrator turned asking off). Use it also for a login: fill the fields,
-    then submit. Afterwards call browser_read to see the result. A page that sends data from an ordinary click handler
-    is not a form, so browser_click does not ask for it.
+    then submit. Afterwards call browser_read to see the result. Any other action (a click, typing, ticking a box)
+    that would submit a form is stopped by the browser and nothing is sent. A page that sends data from its own scripts
+    (fetch, XHR, form.submit()) cannot be told from an ordinary click, so browser_click does not ask for it.
   input_schema:
     type: object
     properties:
@@ -356,7 +358,7 @@ tools:
   - /opt/collhive/definition/browser.py
   - browser_submit
   - --ref={ref}
-  timeout_seconds: 480
+  timeout_seconds: 660
   live_view: true
   destructive: true
 - name: browser_fill_secret
@@ -390,7 +392,7 @@ tools:
   - /opt/collhive/definition/browser.py
   - browser_fill_secret
   - --target={target}
-  timeout_seconds: 180
+  timeout_seconds: 540
   live_view: true
 - name: browser_wait_for
   description: >-
@@ -434,7 +436,7 @@ tools:
   - when: timeout_seconds
     tokens:
     - --timeout-seconds={timeout_seconds}
-  timeout_seconds: 240
+  timeout_seconds: 420
   live_view: true
   read_only: true
 - name: browser_tabs
@@ -466,7 +468,7 @@ tools:
   - when: tab
     tokens:
     - --tab={tab}
-  timeout_seconds: 120
+  timeout_seconds: 420
   live_view: true
 - name: browser_back
   description: >-
@@ -486,7 +488,7 @@ tools:
   - /opt/collhive/definition/browser.py
   - browser_back
   - --direction={direction}
-  timeout_seconds: 420
+  timeout_seconds: 480
   live_view: true
 - name: browser_download
   description: >-
@@ -518,7 +520,7 @@ tools:
   - when: url
     tokens:
     - --url={url}
-  timeout_seconds: 720
+  timeout_seconds: 1020
   live_view: true
 - name: browser_upload
   description: >-
@@ -546,7 +548,7 @@ tools:
   - browser_upload
   - --ref={ref}
   - --path={path}
-  timeout_seconds: 180
+  timeout_seconds: 540
   live_view: true
 - name: browser_deliver
   description: >-

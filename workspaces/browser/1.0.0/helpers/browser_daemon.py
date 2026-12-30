@@ -88,6 +88,7 @@ def preferences(downloads_dir: str) -> dict:
         "payments": {"can_make_payment_enabled": False},
         "download": {"default_directory": downloads_dir, "prompt_for_download": False, "directory_upgrade": True},
         "savefile": {"default_directory": downloads_dir},
+        "download_restrictions": 3,
         "safebrowsing": {"enabled": False},
         "translate": {"enabled": False},
         "search": {"suggest_enabled": False},

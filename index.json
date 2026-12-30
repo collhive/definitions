@@ -404,23 +404,23 @@
           "files": [
             {
               "path": "definition.yaml",
-              "sha256": "3f5176f4e0931a0e4bc913a030f0817bea60e35db20929cad2847d53607f5431",
-              "size": 19931
+              "sha256": "2cd2d583db600bb491c094a72b1716e5a95bf4308570083d8f3ee4db5d4a135b",
+              "size": 20213
             },
             {
               "path": "README.md",
-              "sha256": "b1ad9c160d89546bb9e2b909763af84a2e5907daadd98e7a935e8ace627043ce",
-              "size": 8282
+              "sha256": "e3278bf38e9006000be55a148a48738f0707303dba0b5bafebbc20889b9355f1",
+              "size": 10645
             },
             {
               "path": "helpers/browser.py",
-              "sha256": "a0cb0797a2a9e0be066b7041d15f80b8eb29241fca0d4ecbe59be29f4618386a",
-              "size": 71654
+              "sha256": "5c3aca7fa6ca1954ee5034e96b6d75bb0c39cb628e88a72feeaab6fda39f4566",
+              "size": 83257
             },
             {
               "path": "helpers/browser_daemon.py",
-              "sha256": "c92e8e45b75ae43458baa3c74b21475ab2ff08c296f6848d51af5d23898a1ff6",
-              "size": 9264
+              "sha256": "e8b4c37aa182bf2f6fb77cac1dcade26ceced9189e8dd9d500d5a42ccc62c887",
+              "size": 9300
             }
           ],
           "path": "workspaces/browser/1.0.0",

@@ -531,6 +531,251 @@ def test_upload_puts_a_file_of_work_in_into_a_file_input_and_nothing_else(daemon
     assert not not_input.ok
 
 
+# --- a hostile frame, and the page checks of a secret ---------------------------------------------------------------
+def load_browser_module():
+    spec = importlib.util.spec_from_file_location("browser_under_real_test", HELPERS / "browser.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def exfiltrated(server) -> list[str]:
+    from urllib.parse import unquote
+
+    return [unquote(path.split("v=", 1)[1]) for _method, path in server.hits if path.startswith("/exfil")]
+
+
+@pytest.mark.parametrize("hostile", ["evil.html", "evil_plain.html"])
+def test_a_cross_origin_frame_that_overrides_the_builtins_never_receives_the_secret(daemon, server, hostile):
+    """The frame forges what a page script reports (Array.prototype.push, an Object.prototype setter): the secret
+    must reach it neither while the tool builds its argument nor when it is typed."""
+    server.hits.clear()
+    other = f"http://localhost:{server.port}"
+    open_page(daemon, f"{server.base}/frames.html?{other}/{hostile}")
+    text = read(daemon)
+    password = ref(text.split("--- frame")[1], r'textbox "Password"')
+    result = daemon.tool("browser_fill_secret", f"--target={password}", stdin=daemon.secret_stdin(PASSWORD, server.base))
+    assert not result.ok and "not on the site" in result.error, result.stdout
+    time.sleep(1.5)  # an image request of the frame would be here by now
+    assert exfiltrated(server) == [] and PASSWORD not in result.everything
+    # the frame's own origin is no better a reason: it is a frame under another site's page
+    result = daemon.tool("browser_fill_secret", f"--target={password}", stdin=daemon.secret_stdin(PASSWORD, other))
+    assert not result.ok and "not on the site" in result.error
+    time.sleep(1.0)
+    assert exfiltrated(server) == []
+
+
+def test_the_in_page_checks_each_refuse_on_their_own(daemon, server):
+    """Called without the tool's own checks in front of them, so that removing any one of the three page checks
+    (field kind, origin, ancestors) or the editable check is caught."""
+    from playwright.sync_api import sync_playwright
+
+    module = load_browser_module()
+    module.no_proxy_env()
+    localhost = f"http://localhost:{server.port}"
+
+    def in_frame(page_url, field_label, origin, *, frame_index=0, prepare=None):
+        open_page(daemon, page_url)
+        text = read(daemon)
+        target = ref(text.split("--- frame")[1] if frame_index else text, rf'textbox "{field_label}"')
+        with sync_playwright() as p:
+            browser = p.chromium.connect_over_cdp(daemon.cdp_json("/json/version")["webSocketDebuggerUrl"])
+            page = browser.contexts[0].pages[0]
+            if prepare:
+                page.evaluate(prepare)
+            cdp = browser.contexts[0].new_cdp_session(page)
+            frames = module.cdp_frame_list(cdp)
+            if len(frames) <= frame_index:  # a frame of another site has a session of its own
+                cdp = browser.contexts[0].new_cdp_session(page.frames[frame_index])
+                frames = module.cdp_frame_list(cdp)
+                frame = frames[0]
+            else:
+                frame = frames[frame_index]
+            status = module.fill_in_frame(cdp, frame["id"], target, origin, "in-page-secret")
+            marked = sum(f.evaluate("() => document.querySelectorAll('[data-collhive-secret]').length") for f in page.frames)
+            frame_values = [f.evaluate("() => Array.from(document.querySelectorAll('input')).map(i => i.value)") for f in page.frames]
+        return status, marked, frame_values
+
+    # the field's kind: text and email fields are refused, whatever the origin
+    for label in ("Comment", "Email"):
+        status, marked, values = in_frame(f"{server.base}/login.html", label, server.base)
+        assert status == "not_secret_field" and marked == 0 and all(v == "" for vs in values for v in vs)
+    # the origin of the frame itself
+    status, marked, values = in_frame(f"{server.base}/login.html", "Password", localhost)
+    assert status == "wrong_origin" and marked == 0 and all(v == "" for vs in values for v in vs)
+    # an ancestor of another origin: the frame's own origin is the asked one, the page above it is not
+    status, marked, values = in_frame(f"{server.base}/frames.html?{localhost}/login.html", "Password", localhost, frame_index=1)
+    assert status == "wrong_origin" and marked == 0
+    assert all(v == "" for vs in values for v in vs)
+    # a field that cannot be typed into
+    status, marked, _ = in_frame(f"{server.base}/login.html", "Password", server.base,
+                                 prepare="() => { document.getElementById('pw').readOnly = true }")
+    assert status == "not_editable" and marked == 0
+    status, marked, _ = in_frame(f"{server.base}/login.html", "Password", server.base,
+                                 prepare="() => { document.getElementById('pw').style.display = 'none' }")
+    assert status in ("not_editable", "not_found") and marked == 0
+    # and the control: all of them right, so this is not refused for another reason
+    status, marked, values = in_frame(f"{server.base}/frames.html?/login.html", "Password", server.base, frame_index=1)
+    assert status == "ok:password" and marked == 1
+    assert ["in-page-secret"] in [[v for v in vs if v] for vs in values]
+
+
+# --- a form is submitted only by browser_submit --------------------------------------------------------------------
+def posted(server, path: str) -> bool:
+    return ("POST", path) in server.hits
+
+
+def test_a_switch_button_in_a_form_is_not_ticked_into_a_submit(daemon, server):
+    open_page(daemon, f"{server.base}/switch.html")
+    result = daemon.tool("browser_check", f"--ref={ref(read(daemon), 'button')}", "--state=checked")
+    assert not result.ok and "browser_submit" in result.error, result.stdout
+    assert not posted(server, "/settings")
+
+
+def test_a_label_of_a_submit_button_is_not_a_way_to_submit(daemon, server):
+    open_page(daemon, f"{server.base}/label.html")
+    result = daemon.tool("browser_click", "--text=Send it now")
+    assert not result.ok and "browser_submit" in result.error, result.stdout
+    assert not posted(server, "/lbl")
+
+
+def test_a_wrapper_of_a_submit_button_is_not_a_way_to_submit(daemon, server):
+    open_page(daemon, f"{server.base}/wrap.html")
+    result = daemon.tool("browser_click", f"--ref={ref(read(daemon), 'button')}")
+    assert not result.ok and "browser_submit" in result.error, result.stdout
+    assert not posted(server, "/wrap")
+
+
+def test_browser_download_of_a_submit_button_does_not_submit(daemon, server):
+    open_page(daemon, f"{server.base}/wrap.html")
+    result = daemon.tool("browser_download", f"--ref={ref(read(daemon), 'button')}")
+    assert not result.ok and "browser_submit" in result.error, result.stdout
+    assert not posted(server, "/wrap")
+
+
+def test_a_script_that_requests_a_submit_on_change_is_stopped_by_the_guard(daemon, server):
+    """describe cannot see an onchange handler: only the guard in the isolated world stops these."""
+    open_page(daemon, f"{server.base}/onchange.html")
+    page = read(daemon)
+    stopped = {
+        "select": daemon.tool("browser_select", f"--ref={ref(page, 'select')}", "--option=b"),
+        "check": daemon.tool("browser_check", f"--ref={ref(page, 'checkbox')}", "--state=checked"),
+    }
+    for kind, result in stopped.items():
+        assert not result.ok and "nothing was sent" in result.error and "browser_submit" in result.error, (kind, result.stdout)
+    assert not posted(server, "/onchange")
+    # the guard is off again afterwards: browser_submit (Enter in a field) goes through
+    field = ref(read(daemon), r'textbox')
+    sent = daemon.tool("browser_submit", f"--ref={field}")
+    assert sent.ok and posted(server, "/onchange"), sent.stdout
+
+
+def test_a_guard_that_a_killed_call_left_behind_does_not_stop_browser_submit(daemon, server):
+    from playwright.sync_api import sync_playwright
+
+    module = load_browser_module()
+    module.no_proxy_env()
+    open_page(daemon, f"{server.base}/onchange.html")
+    field = ref(read(daemon), r'textbox')
+    with sync_playwright() as p:  # what a killed call leaves: its listener in the guard world, never removed
+        browser = p.chromium.connect_over_cdp(daemon.cdp_json("/json/version")["webSocketDebuggerUrl"])
+        page = browser.contexts[0].pages[0]
+        cdp = browser.contexts[0].new_cdp_session(page)
+        frame = module.cdp_frame_list(cdp)[0]["id"]
+        context = cdp.send("Page.createIsolatedWorld", {"frameId": frame, "worldName": module.GUARD_WORLD})["executionContextId"]
+        cdp.send("Runtime.evaluate", {"expression": module.GUARD_ON_JS, "contextId": context})
+    server.hits.clear()
+    sent = daemon.tool("browser_submit", f"--ref={field}")
+    assert sent.ok and posted(server, "/onchange"), sent.stdout
+
+
+def test_the_page_cannot_remove_the_guard(daemon, server):
+    """A handler in the page's own world that tries to disable submit blocking cannot reach the guard."""
+    open_page(daemon, f"{server.base}/onchange.html")
+    server.hits.clear()
+    page = read(daemon)
+    result = daemon.tool("browser_select", f"--ref={ref(page, 'select')}", "--option=b")
+    assert not result.ok and not posted(server, "/onchange")
+    # a second call finds it installed afresh, not toggled off by the first
+    again = daemon.tool("browser_select", f"--ref={ref(read(daemon), 'select')}", "--option=a")
+    assert not again.ok and not posted(server, "/onchange")
+
+
+# --- ticking and unticking ---------------------------------------------------------------------------------------
+def test_a_box_is_unticked_by_state_unchecked(daemon, server):
+    open_page(daemon, f"{server.base}/forms.html")
+    box = ref(read(daemon), r'checkbox "I agree"')
+    assert daemon.tool("browser_check", f"--ref={box}", "--state=checked").data["checked"] is True
+    assert 'checkbox "I agree" [checked]' in read(daemon)
+    unticked = daemon.tool("browser_check", f"--ref={box}", "--state=unchecked")
+    assert unticked.ok and unticked.data["checked"] is False
+    assert 'checkbox "I agree" [unchecked]' in read(daemon)
+    assert daemon.tool("browser_check", f"--ref={box}").data["checked"] is True  # no state: the default, tick
+    radio = ref(read(daemon), r'radio "Large"')
+    assert not daemon.tool("browser_check", f"--ref={radio}", "--state=unchecked").ok
+
+
+# --- a "show password" toggle ----------------------------------------------------------------------------------------
+def test_a_show_password_toggle_does_not_reveal_a_typed_secret(daemon, server, tmp_path):
+    open_page(daemon, f"{server.base}/showpw.html")
+    page = read(daemon)
+    password = ref(page, r'textbox "Password"')
+    assert daemon.tool("browser_fill_secret", f"--target={password}", stdin=daemon.secret_stdin(PASSWORD, server.base)).ok
+
+    def pixels(name):
+        shot = daemon.tool("browser_screenshot", f"--ref={password}", f"--name={name}")
+        assert shot.ok, shot.stdout
+        return (daemon.work / "out" / shot.data["file"].rsplit("/", 1)[1]).read_bytes()
+
+    toggle = ref(page, 'button \"Show password\"')
+    # the field kept the focus the typing gave it; look at it after the focus moved to the toggle, once as a
+    # password field and once as a text field
+    assert daemon.tool("browser_click", f"--ref={toggle}").ok  # now type=text
+    shown = pixels("pw-shown.png")
+    assert daemon.tool("browser_click", f"--ref={toggle}").ok  # and back to password
+    hidden = pixels("pw-hidden.png")
+    assert daemon.tool("browser_click", f"--ref={toggle}").ok  # text again, for the reads below
+    revealed_by_page = daemon.tool("browser_read")
+    assert PASSWORD not in revealed_by_page.everything
+    assert "(filled)" in revealed_by_page.text.split('"Password"')[1].splitlines()[0]
+    assert shown == hidden  # the field is still dots, now that its type is text
+    typed = daemon.tool("browser_type", f"--ref={password}", "--text=oops")
+    assert not typed.ok and "browser_fill_secret" in typed.error
+    assert PASSWORD not in daemon.tool("browser_read", "--mode=text").everything
+
+
+# --- downloads: more kinds, and none between calls --------------------------------------------------------------------
+def test_a_script_without_magic_bytes_and_names_that_hide_an_extension_are_programs(daemon, server):
+    open_page(daemon, f"{server.base}/login.html")
+    for path, name in (("/files/script.bat", "script.bat"), ("/files/trail", "payload.bat"), ("/files/open.url", "open.url")):
+        result = daemon.tool("browser_download", f"--url={server.base}{path}")
+        assert result.data["downloads"] == [], (path, result.stdout)
+        assert any("is a program" in r for r in result.data["refused"]), (path, result.stdout)
+    trailing = daemon.tool("browser_download", f"--url={server.base}/files/trail2")  # Chromium rewrites the trailing dots
+    for item in trailing.data["downloads"]:
+        assert not item["name"].endswith((".", " "))
+    delivered = work_files(daemon, "out")
+    assert not any(name.startswith(("script.bat", "payload.bat", "open.url")) for name in delivered), delivered
+    # a disc image is handled like an archive: allowed, not looked into
+    image = daemon.tool("browser_download", f"--url={server.base}/files/image.iso")
+    assert image.ok and image.data["downloads"][0]["name"] == "image.iso"
+
+
+def test_a_page_cannot_download_between_calls(daemon, server):
+    """Downloads are denied unless a tool is watching, so a script that starts one after the tool has gone leaves
+    nothing: no size limit applies to it otherwise."""
+    for folder in ("out", "downloads", ".downloads"):  # earlier tests delivered files of this name
+        (daemon.work / folder / "a.txt").unlink(missing_ok=True)
+    open_page(daemon, f"{server.base}/delayed.html")
+    started = daemon.tool("browser_click", f"--ref={ref(read(daemon), 'button')}")
+    assert started.ok and "downloads" not in started.data, started.stdout
+    time.sleep(8)  # the page starts its download after four seconds, with no tool connected
+    leftovers = [path for path, _data in daemon.tree_bytes(daemon.root)
+                 if path.endswith(("a.txt", ".crdownload")) or "/.downloads/" in path or "/downloads/" in path]
+    assert leftovers == [], leftovers
+    assert work_files(daemon, ".downloads") == [] and work_files(daemon, "downloads") == []
+
+
 # --- the live view ------------------------------------------------------------------------------------------------
 FAKE_CLIENT = """#!{python}
 import json, os, sys, time

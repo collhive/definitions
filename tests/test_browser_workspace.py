@@ -60,22 +60,19 @@ class FakeHandle:
                     frameOrigin=ORIGIN, ancestors=[], label="Field")
         base.update(descr)
         self.descr = base
-        self.fill_status = "ok"
+        self.fill_status = "ok:password"
         self.fill_error: Exception | None = None
         self.typed: list = []
         self.clicks = 0
         self.fills: list[str] = []
+        self.evaluated_scripts: list = []
         self.focused = False
         self.checked_to: list[bool] = []
 
     def evaluate(self, script, arg=None):
+        self.evaluated_scripts.append(script)
         if script is browser.DESCRIBE_JS:
             return self.descr
-        if script is browser.FILL_SECRET_JS:
-            if self.fill_error:
-                raise self.fill_error
-            self.typed.append(arg["value"])
-            return self.fill_status
         if script is browser.UPLOAD_JS:
             self.typed.append(arg["name"])
             return "ok"
@@ -101,8 +98,9 @@ class FakeHandle:
 
 
 class FakeFrame:
-    def __init__(self, url=ORIGIN + "/login", handles=None, lines=None):
+    def __init__(self, url=ORIGIN + "/login", handles=None, lines=None, parent=None):
         self.url = url
+        self.parent_frame = parent
         self.handles = handles or {}
         self.lines = lines or []
         self.masked = 0
@@ -159,13 +157,84 @@ class FakePage:
         pass
 
 
+class FakeCdp:
+    """The CDP session of a page: its frame tree, isolated worlds, and the calls that reach an element or the guard."""
+
+    def __init__(self, page):
+        self.page = page
+        self.sent: list[tuple] = []
+        self.worlds: dict[int, int] = {}  # execution context id -> index of the frame
+        self.objects: dict[str, FakeHandle] = {}
+        self.guard_installed = 0
+        self.guard_removed = 0
+        self.blocked = 0
+        self.typed_in_frames: list[int] = []
+
+    def on(self, *args):
+        pass
+
+    def detach(self):
+        pass
+
+    @property
+    def guard_active(self) -> int:
+        return self.guard_installed - self.guard_removed
+
+    def send(self, method, params=None):
+        params = params or {}
+        self.sent.append((method, params))
+        frames = self.page.frames
+        if method == "Target.getTargetInfo":
+            return {"targetInfo": {"targetId": f"T{id(self.page)}"}}
+        if method == "Page.getFrameTree":
+            def node(index):
+                frame = frames[index]
+                url = frame.url
+                info = {"id": f"F{index}", "url": url, "securityOrigin": browser.origin_of(url) or "null"}
+                kids = [node(i) for i, f in enumerate(frames) if f.parent_frame is frame]
+                return {"frame": info, "childFrames": kids}
+            return {"frameTree": node(0)}
+        if method == "Page.createIsolatedWorld":
+            context = 100 + len(self.worlds)
+            self.worlds[context] = int(params["frameId"][1:])
+            return {"executionContextId": context}
+        if method == "Runtime.evaluate":
+            expression = params["expression"]
+            if expression == browser.GUARD_ON_JS:
+                self.guard_installed += 1
+                return {"result": {"value": True}}
+            if expression == browser.GUARD_OFF_JS:
+                self.guard_removed += 1
+                return {"result": {"value": self.blocked}}
+            if expression.startswith("document.querySelector("):
+                ref = re.search(r'(e\d+)', expression).group(1)
+                frame = frames[self.worlds[params["contextId"]]]
+                handle = frame.handles.get(ref)
+                if handle is None:
+                    return {"result": {}}
+                self.objects[f"obj-{ref}"] = (handle, self.worlds[params["contextId"]])
+                return {"result": {"objectId": f"obj-{ref}"}}
+            return {"result": {}}
+        if method == "Runtime.callFunctionOn":
+            handle, index = self.objects[params["objectId"]]
+            assert params["functionDeclaration"] == browser.FILL_SECRET_FN
+            if handle.fill_error:
+                raise handle.fill_error
+            handle.typed.append(params["arguments"][0]["value"]["value"])
+            self.typed_in_frames.append(index)
+            return {"result": {"value": handle.fill_status}}
+        return {}
+
+
 class FakeContext:
     def __init__(self, page):
         self.pages = [page]
+        self.cdp = FakeCdp(page)
 
-    def new_cdp_session(self, page):
-        return types.SimpleNamespace(send=lambda *a, **k: {"targetInfo": {"targetId": f"T{id(page)}"}}, detach=lambda: None,
-                                     on=lambda *a: None)
+    def new_cdp_session(self, target):
+        if isinstance(target, FakeFrame):
+            raise PlaywrightError("This frame does not have a separate CDP session")
+        return self.cdp
 
     def new_page(self):
         page = FakePage("about:blank", title="")
@@ -402,8 +471,10 @@ def test_click_needs_exactly_one_of_ref_and_text(tmp_path):
 
 # --- browser_fill_secret ------------------------------------------------------------------------------------------
 def secret_page(handle, url=ORIGIN + "/login", frame_url=None):
-    frame = FakeFrame(frame_url or url, handles={"e1": handle})
-    return FakePage(url=url, frames=[frame])
+    top = FakeFrame(url)
+    frame = top if frame_url is None else FakeFrame(frame_url, parent=top)
+    frame.handles = {"e1": handle}
+    return FakePage(url=url, frames=[top] if frame is top else [top, frame])
 
 
 def password_field(**more):
@@ -412,61 +483,79 @@ def password_field(**more):
 
 def test_a_password_is_typed_into_a_password_field_on_the_asked_origin(tmp_path):
     handle = password_field()
-    call, _ = make_call(secret_page(handle), tmp_path, stdin=secret_document())
+    page = secret_page(handle)
+    call, session = make_call(page, tmp_path, stdin=secret_document())
     result = browser.tool_fill_secret(call, {"target": "e1"})
-    assert handle.typed == [SECRET] and result["filled"] is True
+    assert handle.typed == [SECRET] and result["filled"] is True and result["field"] == "password"
     assert SECRET not in json.dumps(result)
+    cdp = session.context.cdp
+    # the value went through Runtime.callFunctionOn in an isolated world, and through nothing else
+    worlds = [p for m, p in cdp.sent if m == "Page.createIsolatedWorld"]
+    assert {w["worldName"] for w in worlds} >= {browser.SECRET_WORLD}
+    carrying = [m for m, p in cdp.sent if SECRET in json.dumps(p, ensure_ascii=False)]
+    assert carrying == ["Runtime.callFunctionOn"]
+    assert handle.evaluated_scripts == []  # no script of the page's main world ran on the field
 
 
-def test_a_one_time_code_field_is_accepted_too(tmp_path):
+def test_a_one_time_code_field_reports_its_kind(tmp_path):
     handle = FakeHandle(otp=True, sensitive=True)
+    handle.fill_status = "ok:one-time code"
     call, _ = make_call(secret_page(handle), tmp_path, stdin=secret_document("123456"))
     assert browser.tool_fill_secret(call, {"target": "e1"})["field"] == "one-time code"
     assert handle.typed == ["123456"]
 
 
-@pytest.mark.parametrize("page_url,frame_origin,ancestors", [
-    ("https://evil.example.net/login", "https://evil.example.net", []),  # another site
-    ("http://shop.example.com/login", "http://shop.example.com", []),  # same host, other scheme
-    ("https://shop.example.com:8443/login", "https://shop.example.com:8443", []),  # other port
-    ("https://sub.shop.example.com/login", "https://sub.shop.example.com", []),  # a subdomain
-    ("about:blank", "null", []),
-    (ORIGIN + "/login", ORIGIN, ["https://evil.example.net"]),  # the right frame under another page
-    (ORIGIN + "/login", "https://evil.example.net", []),  # another frame under the right page
+@pytest.mark.parametrize("page_url,frame_url", [
+    ("https://evil.example.net/login", None),  # another site
+    ("http://shop.example.com/login", None),  # same host, other scheme
+    ("https://shop.example.com:8443/login", None),  # other port
+    ("https://sub.shop.example.com/login", None),  # a subdomain
+    ("about:blank", None),
+    (ORIGIN + "/login", "https://evil.example.net/login"),  # another frame under the right page
+    ("https://evil.example.net/page", ORIGIN + "/login"),  # the right frame under another page
+    (ORIGIN + "/login", "about:blank"),
+    (ORIGIN + "/login", "about:srcdoc"),
+    (ORIGIN + "/login", "data:text/html,<input type=password>"),
 ])
-def test_a_page_or_frame_of_another_origin_gets_nothing(tmp_path, page_url, frame_origin, ancestors):
-    handle = password_field(frameOrigin=frame_origin, ancestors=ancestors)
-    call, _ = make_call(secret_page(handle, url=page_url), tmp_path, stdin=secret_document())
+def test_a_page_or_frame_of_another_origin_gets_nothing_and_no_script_runs(tmp_path, page_url, frame_url):
+    handle = password_field()
+    call, session = make_call(secret_page(handle, url=page_url, frame_url=frame_url), tmp_path, stdin=secret_document())
     with pytest.raises(browser.Refusal) as refusal:
         browser.tool_fill_secret(call, {"target": "e1"})
     assert "not on the site" in str(refusal.value) and handle.typed == []
     assert SECRET not in str(refusal.value)
+    # refused from the browser's own frame records: nothing was sent to any frame, no world was made for the secret
+    assert not [m for m, p in session.context.cdp.sent if SECRET in json.dumps(p, ensure_ascii=False)]
+    assert handle.evaluated_scripts == []
 
 
-@pytest.mark.parametrize("descr", [
-    dict(), dict(type="email"), dict(tag="textarea", type=""), dict(tag="button", type="submit", textual=False),
-    dict(tag="input", type="hidden", textual=False), dict(tag="select", type="", textual=False),
+def test_a_frame_that_is_not_on_the_origin_is_never_given_a_world_even_when_a_same_origin_frame_exists(tmp_path):
+    good = FakeFrame(ORIGIN + "/a")
+    evil = FakeFrame("https://evil.example.net/x", parent=good)
+    mine = FakeHandle(type="password", password=True)
+    theirs = FakeHandle(type="password", password=True)
+    good.handles = {"e1": mine}
+    evil.handles = {"e1": theirs}
+    page = FakePage(url=ORIGIN + "/a", frames=[good, evil])
+    call, session = make_call(page, tmp_path, stdin=secret_document())
+    browser.tool_fill_secret(call, {"target": "e1"})
+    assert mine.typed == [SECRET] and theirs.typed == []
+    assert session.context.cdp.typed_in_frames == [0]
+
+
+@pytest.mark.parametrize("status,sentence", [
+    ("not_secret_field", "This field is not a password or one-time code field, so no secret was typed."),
+    ("wrong_origin", "not on the site"),
+    ("not_editable", "cannot be typed into"),
+    ("not_found", "not on the page any more"),
 ])
-def test_a_field_that_is_not_a_password_or_one_time_code_gets_nothing(tmp_path, descr):
-    handle = FakeHandle(**descr)
-    call, _ = make_call(secret_page(handle), tmp_path, stdin=secret_document())
-    with pytest.raises(browser.Refusal) as refusal:
-        browser.tool_fill_secret(call, {"target": "e1"})
-    assert str(refusal.value) == "This field is not a password or one-time code field, so no secret was typed."
-    assert handle.typed == []
-
-
-def test_the_page_reports_that_a_field_is_not_editable_or_changed_origin(tmp_path):
+def test_what_the_isolated_world_reports_becomes_a_fixed_sentence(tmp_path, status, sentence):
     handle = password_field()
-    handle.fill_status = "not_editable"
+    handle.fill_status = status
     call, _ = make_call(secret_page(handle), tmp_path, stdin=secret_document())
     with pytest.raises(browser.Refusal) as refusal:
         browser.tool_fill_secret(call, {"target": "e1"})
-    assert "cannot be typed into" in str(refusal.value)
-    handle.fill_status = "wrong_origin"  # the page navigated between the check and the typing
-    with pytest.raises(browser.Refusal) as refusal:
-        browser.tool_fill_secret(call, {"target": "e1"})
-    assert "not on the site" in str(refusal.value)
+    assert sentence in str(refusal.value) and SECRET not in str(refusal.value)
 
 
 @pytest.mark.parametrize("stdin", [
@@ -1048,3 +1137,188 @@ def test_a_click_that_starts_a_download_is_followed_to_its_end_and_checked(tmp_p
     quiet = FakeHandle(tag="button", type="button", textual=False, field=False)
     call, session = make_call(page_with(e1=quiet), tmp_path)
     assert "downloads" not in browser.tool_click(call, {"ref": "e1"})
+
+
+# --- a form is never submitted by an action other than browser_submit ----------------------------------------------
+def test_while_a_click_runs_the_guard_is_on_and_it_is_removed_afterwards(tmp_path):
+    handle = FakeHandle(tag="button", type="button", textual=False, field=False)
+    page = page_with(e1=handle)
+    call, session = make_call(page, tmp_path)
+    cdp = session.context.cdp
+    seen = []
+    handle.click = lambda **kw: seen.append(cdp.guard_active)
+    browser.tool_click(call, {"ref": "e1"})
+    assert seen == [1] and cdp.guard_active == 0
+    world_names = {p["worldName"] for m, p in cdp.sent if m == "Page.createIsolatedWorld"}
+    assert world_names == {browser.GUARD_WORLD}
+
+
+def test_a_submit_the_guard_stopped_ends_the_action_with_the_sentence(tmp_path):
+    for tool, args in (("tool_click", {"ref": "e1"}), ("tool_type", {"ref": "e1", "text": "x"}),
+                       ("tool_select", {"ref": "e1", "option": "a"}), ("tool_check", {"ref": "e1"})):
+        handle = FakeHandle(tag="input", type="checkbox", checkable=True, textual=True, select=True, field=True)
+        call, session = make_call(page_with(e1=handle), tmp_path)
+        session.context.cdp.blocked = 1  # the page-side listener reports one stopped submit
+        with pytest.raises(browser.Refusal) as refusal:
+            getattr(browser, tool)(call, args)
+        assert str(refusal.value) == browser.SUBMIT_BLOCKED, tool
+        assert "nothing was sent" in str(refusal.value) and "browser_submit" in str(refusal.value)
+        assert session.context.cdp.guard_active == 0, tool
+
+
+def test_fill_secret_and_upload_and_download_are_guarded_too(tmp_path):
+    handle = password_field()
+    call, session = make_call(secret_page(handle), tmp_path, stdin=secret_document())
+    session.context.cdp.blocked = 1
+    with pytest.raises(browser.Refusal) as refusal:
+        browser.tool_fill_secret(call, {"target": "e1"})
+    assert str(refusal.value) == browser.SUBMIT_BLOCKED and SECRET not in str(refusal.value)
+    source = Path(VERSION / "helpers" / "browser.py").read_text()
+    for name in ("tool_upload", "tool_download"):
+        body = source.split(f"def {name}(")[1].split("\ndef ")[0]
+        assert "SubmitGuard(" in body, name
+
+
+def test_browser_submit_never_has_the_guard_on_during_its_own_click(tmp_path):
+    submit = FakeHandle(tag="button", type="submit", submits=True, textual=False, field=False)
+    call, session = make_call(page_with(e1=submit), tmp_path)
+    cdp = session.context.cdp
+    seen = []
+    submit.click = lambda **kw: seen.append(cdp.guard_active)
+    browser.tool_submit(call, {"ref": "e1"})
+    assert seen == [0]  # a guard left behind by a killed call was cleared first
+    assert cdp.guard_installed == 1 and cdp.guard_removed == 1
+
+
+def test_checking_a_box_ticks_or_unticks_by_state_and_refuses_what_submits(tmp_path):
+    box = FakeHandle(tag="input", type="checkbox", checkable=True, textual=False)
+    call, _ = make_call(page_with(e1=box), tmp_path)
+    assert browser.tool_check(call, {"ref": "e1"})["checked"] is True  # the default
+    assert browser.tool_check(call, {"ref": "e1", "state": "unchecked"})["checked"] is False
+    assert browser.tool_check(call, {"ref": "e1", "state": "checked"})["checked"] is True
+    assert box.checked_to == [True, False, True]
+    for bad in ("", "no", "false", "UNCHECKED", "checked "):
+        if bad == "":
+            continue  # empty means the default
+        with pytest.raises(browser.Refusal):
+            browser.tool_check(call, {"ref": "e1", "state": bad})
+    switch = FakeHandle(tag="button", type="submit", role="switch", checkable=True, submits=True, textual=False)
+    call, _ = make_call(page_with(e1=switch), tmp_path)
+    with pytest.raises(browser.Refusal) as refusal:
+        browser.tool_check(call, {"ref": "e1"})
+    assert "browser_submit" in str(refusal.value) and switch.checked_to == []
+
+
+def test_the_state_input_renders_into_the_argv_the_helper_parses():
+    tool = tool_defs()["browser_check"]
+    props = tool["input_schema"]["properties"]
+    assert props["state"]["enum"] == ["checked", "unchecked"] and props["state"]["default"] == "checked"
+    assert "checked" not in props and tool["argv_template"][-1] == "--state={state}"
+    assert browser.parse_args(["--ref=e1", "--state=unchecked"]) == {"ref": "e1", "state": "unchecked"}
+
+
+def test_a_switch_button_in_a_form_is_described_by_the_page_script_as_submitting():
+    assert "label" in browser.DESCRIBE_JS and "c.control" in browser.DESCRIBE_JS  # a label stands for its control
+    assert "elementFromPoint" in browser.DESCRIBE_JS  # a wrapper stands for what is under the click
+
+
+# --- secrets stay masked and are never typed over -------------------------------------------------------------------
+def test_a_field_that_took_a_secret_is_marked_masked_and_redacted_whatever_its_type_becomes():
+    assert "data-collhive-secret" in browser.FILL_SECRET_FN
+    assert "data-collhive-secret" in browser.MASK_JS and "data-collhive-secret" in browser.SNAPSHOT_JS
+    assert "hasAttribute('data-collhive-secret')" in browser.DESCRIBE_JS
+    sensitive_line = browser.SNAPSHOT_JS.split("const sensitive = ")[1].split("\n")[0]
+    assert "data-collhive-secret" in sensitive_line
+
+
+def test_typing_is_refused_for_a_marked_field(tmp_path):
+    handle = FakeHandle(sensitive=True)  # what DESCRIBE_JS reports for a marked field of type text
+    call, _ = make_call(page_with(e1=handle), tmp_path)
+    with pytest.raises(browser.Refusal):
+        browser.tool_type(call, {"ref": "e1", "text": "x"})
+
+
+def test_no_script_that_the_page_can_tamper_with_decides_anything_about_a_secret():
+    body = Path(VERSION / "helpers" / "browser.py").read_text().split("def tool_fill_secret(")[1].split("\ndef ")[0]
+    assert "describe(" not in body and "DESCRIBE_JS" not in body and ".evaluate(" not in body
+    assert "frame_chain_on_origin(" in body and "secret_in_world(" in body
+
+
+def test_the_frame_chain_check_uses_the_addresses_of_every_frame_up_to_the_top():
+    top = FakeFrame(ORIGIN + "/a")
+    mid = FakeFrame(ORIGIN + "/b", parent=top)
+    leaf = FakeFrame(ORIGIN + "/c", parent=mid)
+    assert browser.frame_chain_on_origin(leaf, ORIGIN)
+    assert not browser.frame_chain_on_origin(leaf, "https://other.example.com")
+    mid.url = "https://evil.example.net/b"
+    assert not browser.frame_chain_on_origin(leaf, ORIGIN)
+    mid.url = ORIGIN + "/b"
+    top.url = "about:blank"
+    assert not browser.frame_chain_on_origin(leaf, ORIGIN)
+
+
+def test_the_cdp_frame_check_needs_address_and_security_origin_of_the_frame_and_all_its_ancestors():
+    def frame(i, parent, url, origin):
+        return {"id": i, "parent": parent, "url": url, "origin": origin}
+
+    frames = [frame("a", None, ORIGIN + "/", ORIGIN), frame("b", "a", ORIGIN + "/x", ORIGIN),
+              frame("c", "b", "about:srcdoc", ORIGIN), frame("d", "a", ORIGIN + "/y", "null"),
+              frame("e", None, "https://evil.example.net/", "https://evil.example.net"),
+              frame("f", "e", ORIGIN + "/z", ORIGIN)]
+    assert [f["id"] for f in browser.frames_on_origin(frames, ORIGIN)] == ["a", "b"]
+
+
+# --- downloads: more kinds of program, names, and the first bytes' permission ----------------------------------------
+@pytest.mark.parametrize("ext", "url msc chm application pif scf gadget workflow".split())
+def test_the_shortcut_and_launcher_kinds_are_programs(ext):
+    assert browser.is_executable(f"x.{ext}", b"text")
+
+
+@pytest.mark.parametrize("name", ["image.iso", "disk.img", "a.zip", "b.7z", "c.tar.gz", "d.rar"])
+def test_disc_images_and_archives_are_not_looked_into(name):
+    assert not browser.is_executable(name, b"CD001")
+
+
+@pytest.mark.parametrize("name", ["payload.bat.", "payload.cmd . .", "run.sh ", "setup.exe...", "x.url. "])
+def test_trailing_dots_and_spaces_do_not_hide_a_program(name):
+    assert browser.is_executable(name, b"text")
+    assert not browser.sanitise_name(name).endswith((".", " "))
+
+
+def test_a_staged_file_that_is_not_yet_readable_is_retried_for_about_a_second(tmp_path, monkeypatch):
+    path = tmp_path / "f"
+    path.write_bytes(b"%PDF-1")
+    real_open = open
+    attempts = []
+
+    def flaky(file, mode="r", *a, **k):
+        if str(file) == str(path):
+            attempts.append(1)
+            if len(attempts) < 4:
+                raise PermissionError(13, "denied")
+        return real_open(file, mode, *a, **k)
+
+    monkeypatch.setattr("builtins.open", flaky)
+    assert browser.read_head(str(path), pause=0) == b"%PDF-1" and len(attempts) == 4
+    attempts.clear()
+    monkeypatch.setattr("builtins.open", lambda file, mode="r", *a, **k: (_ for _ in ()).throw(PermissionError(13, "no")))
+    with pytest.raises(PermissionError):
+        browser.read_head(str(path), tries=3, pause=0)
+
+
+# --- time limits ------------------------------------------------------------------------------------------------------
+def test_every_tool_fits_its_timeout_with_the_settings_at_their_largest():
+    largest = {s["name"]: s["max"] for s in DEFINITION["settings"] if s["type"] == "integer"}
+    for name, tool in tool_defs().items():
+        assert browser.worst_case_seconds(name, largest) <= tool["timeout_seconds"], name
+    assert largest["PAGE_LOAD_TIMEOUT_SECONDS"] == 300 and largest["ACTION_TIMEOUT_SECONDS"] == 120
+
+
+def test_a_click_follows_a_download_it_started_for_at_most_a_minute():
+    assert browser.watch_seconds(5) == 10 and browser.watch_seconds(30) == 60 and browser.watch_seconds(300) == 60
+
+
+# --- the daemon's downloads --------------------------------------------------------------------------------------------
+def test_the_daemon_denies_downloads_unless_a_tool_is_watching():
+    assert daemon.preferences("/work/.downloads")["download_restrictions"] == 3
+    assert "BackForwardCache" in " ".join(daemon.chromium_args("/tmp/p", {}))

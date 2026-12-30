@@ -113,7 +113,7 @@ def read_settings(environ=None) -> tuple[dict, list[str]]:
 # --- pure helpers -------------------------------------------------------------------------------------
 EXECUTABLE_EXTENSIONS = frozenset(
     "exe msi msp msix appx dll com scr cpl bat cmd ps1 psm1 vbs vbe js jse wsf wsh hta lnk reg sh bash zsh "
-    "run bin appimage deb rpm apk dmg pkg mpkg jar".split()
+    "run bin appimage deb rpm apk dmg pkg mpkg jar url msc chm application pif scf gadget workflow".split()
 )
 # `MZ` (Windows), ELF, Mach-O (both byte orders, 32 and 64 bits, and the universal binary) and `#!` scripts.
 EXECUTABLE_MAGIC = (b"MZ", b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe",
@@ -123,6 +123,8 @@ NAME_MAX = 120
 
 def is_executable(name: str, head: bytes) -> bool:
     """A program by its extension or by its first bytes: renaming one does not get around either."""
+    # Windows drops trailing dots and spaces from a name: `payload.bat.` is payload.bat there
+    name = name.strip().rstrip(". ")
     ext = name.rsplit(".", 1)[-1].lower() if "." in name.strip(".") else ""
     return ext in EXECUTABLE_EXTENSIONS or head.startswith(EXECUTABLE_MAGIC)
 
@@ -131,7 +133,7 @@ def sanitise_name(name: str, fallback: str = "download") -> str:
     """A file name from a site, made safe: no path separators, control characters or leading dots, at most
     NAME_MAX characters (the extension is kept)."""
     name = re.sub(r"[\x00-\x1f\x7f/\\]", "_", name or "")
-    name = name.replace("\u202e", "_").strip().lstrip(".").strip()
+    name = name.replace("\u202e", "_").strip().lstrip(".").strip().rstrip(". ")
     if len(name) > NAME_MAX:
         stem, dot, ext = name.rpartition(".")
         if dot and 0 < len(ext) <= 16 and stem:
@@ -215,14 +217,16 @@ def check_ref(value) -> str:
 # --- the page's side: scripts run in the page ---------------------------------------------------------
 # Each takes the element (or nothing) and one argument, and returns plain data.
 MASK_JS = """() => {
-  const css = "input[autocomplete~='one-time-code' i]{-webkit-text-security:disc !important;}";
+  // a field that took a secret stays masked whatever its type becomes (a "show password" toggle)
+  const sel = "input[autocomplete~='one-time-code' i],input[data-collhive-secret]";
+  const css = sel + "{-webkit-text-security:disc !important;}";
   try {
     if (!document.__collhiveMask) {
       const sheet = new CSSStyleSheet(); sheet.replaceSync(css);
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; document.__collhiveMask = true;
     }
   } catch (e) {}
-  document.querySelectorAll("input[autocomplete~='one-time-code' i]").forEach(
+  document.querySelectorAll(sel).forEach(
     el => el.style.setProperty('-webkit-text-security', 'disc', 'important'));
 }"""
 
@@ -230,20 +234,26 @@ DESCRIBE_JS = """(el) => {
   const tag = el.tagName.toLowerCase();
   const type = tag === 'input' ? (el.type || 'text').toLowerCase() : '';
   const ac = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/).filter(Boolean);
-  const c = el.closest('button, input');
-  let submits = false;
-  if (c) {
+  // does a click on this element submit a form? Through a label (its control), a wrapper (the element under the
+  // click point) or the element itself.
+  const submitter = (n) => {
+    let c = n && n.closest ? n.closest('button, input, label') : null;
+    if (c && c.tagName.toLowerCase() === 'label') c = c.control;
+    if (!c) return false;
     const ct = c.tagName.toLowerCase();
-    if (ct === 'button') submits = c.type === 'submit' && (c.form !== null || c.hasAttribute('form'));
-    else submits = c.type === 'submit' || c.type === 'image';
-  }
+    if (ct === 'button') return c.type === 'submit' && (c.form !== null || c.hasAttribute('form'));
+    return ct === 'input' && (c.type === 'submit' || c.type === 'image');
+  };
+  let hit = null;
+  try { const r = el.getBoundingClientRect(); hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); } catch (e) {}
+  const submits = submitter(el) || (!!hit && hit !== el && submitter(hit));
   const cs = getComputedStyle(el);
   const textual = tag === 'textarea' || el.isContentEditable ||
     (tag === 'input' && !['button','submit','reset','image','checkbox','radio','file','range','color','hidden'].includes(type));
   return {
     tag, type, role: el.getAttribute('role') || '',
     password: type === 'password', otp: ac.includes('one-time-code'),
-    sensitive: type === 'password' || ac.some(t => t === 'one-time-code' || t.endsWith('-password') || t.startsWith('cc-')),
+    sensitive: type === 'password' || el.hasAttribute('data-collhive-secret') || ac.some(t => t === 'one-time-code' || t.endsWith('-password') || t.startsWith('cc-')),
     submits, inForm: el.form !== undefined && el.form !== null,
     field: ['input', 'textarea', 'select'].includes(tag) && type !== 'hidden',
     textual, select: tag === 'select', file: type === 'file', multiple: !!el.multiple,
@@ -258,26 +268,48 @@ DESCRIBE_JS = """(el) => {
   };
 }"""
 
-# The one place a secret is typed. The checks run in the page, in the same step as the typing: nothing can
-# navigate between the check and the value.
-FILL_SECRET_JS = """(el, a) => {
+# The one place a secret is typed. It runs in an ISOLATED WORLD of the frame (Page.createIsolatedWorld): the page's
+# own scripts have their own copies of every built-in, so nothing the page overrode (Array.prototype.push, a setter
+# on Object.prototype) runs while the value is passed in or set. The checks run here, in the same step as the
+# typing, so nothing can navigate between the check and the value. Result: a status word.
+FILL_SECRET_FN = """function(a) {
+  const el = this;
   if (el.tagName.toLowerCase() !== 'input') return 'not_secret_field';
   const type = (el.type || 'text').toLowerCase();
   const ac = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/);
-  if (!(type === 'password' || ac.includes('one-time-code'))) return 'not_secret_field';
+  const isCode = ac.includes('one-time-code');
+  if (!(type === 'password' || isCode)) return 'not_secret_field';
   if (location.origin !== a.origin) return 'wrong_origin';
   const ancestors = location.ancestorOrigins ? Array.from(location.ancestorOrigins) : [];
   if (ancestors.some(o => o !== a.origin)) return 'wrong_origin';
   const cs = getComputedStyle(el);
   if (!el.isConnected || el.disabled || el.readOnly || !el.getClientRects().length ||
       cs.visibility === 'hidden' || cs.display === 'none') return 'not_editable';
-  if (ac.includes('one-time-code')) el.style.setProperty('-webkit-text-security', 'disc', 'important');
+  el.setAttribute('data-collhive-secret', '1');
+  el.style.setProperty('-webkit-text-security', 'disc', 'important');
   el.focus();
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, a.value);
   el.dispatchEvent(new Event('input', {bubbles: true}));
   el.dispatchEvent(new Event('change', {bubbles: true}));
-  return 'ok';
+  return type === 'password' ? 'ok:password' : 'ok:one-time code';
 }"""
+
+# While an action runs (a click, typing, a download), every frame refuses to submit a form: this listener lives in an
+# isolated world, so the page cannot remove it. The world is reused by name, so a later call can clear a listener that
+# a killed call left behind.
+GUARD_ON_JS = """(() => {
+  const old = window.__collhiveGuard; if (old) old.off();
+  const g = {blocked: 0};
+  const h = (e) => { e.preventDefault(); e.stopImmediatePropagation(); g.blocked++; };
+  g.off = () => window.removeEventListener('submit', h, true);
+  window.addEventListener('submit', h, true);
+  window.__collhiveGuard = g;
+  return true;
+})()"""
+GUARD_OFF_JS = """(() => {
+  const g = window.__collhiveGuard; if (!g) return 0;
+  g.off(); window.__collhiveGuard = null; return g.blocked;
+})()"""
 
 UPLOAD_JS = """(el, a) => {
   if (el.tagName.toLowerCase() !== 'input' || el.type !== 'file') return 'not_file_input';
@@ -321,7 +353,7 @@ SNAPSHOT_JS = """(a) => {
   const line = (el, ref) => {
     const tag = el.tagName.toLowerCase(); const name = nameOf(el); const type = tag === 'input' ? (el.type || 'text').toLowerCase() : '';
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/);
-    const sensitive = type === 'password' || ac.some(t => t === 'one-time-code' || t.endsWith('-password') || t.startsWith('cc-'));
+    const sensitive = type === 'password' || el.hasAttribute('data-collhive-secret') || ac.some(t => t === 'one-time-code' || t.endsWith('-password') || t.startsWith('cc-'));
     const flags = [];
     if (el.disabled) flags.push('disabled'); if (el.required) flags.push('required'); if (el.readOnly) flags.push('readonly');
     const f = flags.length ? ' (' + flags.join(', ') + ')' : '';
@@ -610,6 +642,157 @@ def describe(handle) -> dict:
 SUBMIT_REFUSAL = (
     "That control submits a form, which needs the employee's approval first. Use browser_submit on it instead."
 )
+SUBMIT_BLOCKED = (
+    "That action tried to submit a form, which needs the employee's approval first, so the browser stopped it: "
+    "nothing was sent. Use browser_submit on the form's submit button instead."
+)
+
+SECRET_WORLD = "collhive-secret"
+GUARD_WORLD = "collhive-guard"
+WATCH_MAX_SECONDS = 60  # what a click or submit waits for a download it started
+GUARD_SECONDS = 10  # what installing and removing the guard may take at most
+
+
+# --- frames, from the browser's own record (never from a page's script) --------------------------------
+def frame_chain_on_origin(frame, origin: str) -> bool:
+    """True when this Playwright frame and every frame above it is, by its address, exactly *origin*. An
+    about:blank, srcdoc or data: frame has no such address and fails."""
+    seen = 0
+    while frame is not None:
+        if origin_of(getattr(frame, "url", "")) != origin:
+            return False
+        frame = frame.parent_frame
+        seen += 1
+        if seen > 64:
+            return False
+    return True
+
+
+def cdp_frame_list(cdp) -> list[dict]:
+    """Every frame of a CDP session's page, as {id, parent, url, origin}."""
+    out: list[dict] = []
+
+    def walk(node, parent):
+        frame = node["frame"]
+        out.append({"id": frame["id"], "parent": parent, "url": frame.get("url", ""), "origin": frame.get("securityOrigin", "")})
+        for child in node.get("childFrames") or []:
+            walk(child, frame["id"])
+
+    walk(cdp.send("Page.getFrameTree")["frameTree"], None)
+    return out
+
+
+def frames_on_origin(frames: list[dict], origin: str) -> list[dict]:
+    """The frames whose own address and security origin, and every ancestor's, are exactly *origin*."""
+    by_id = {f["id"]: f for f in frames}
+    good = []
+    for frame in frames:
+        node, ok, hops = frame, True, 0
+        while node is not None:
+            if origin_of(node["url"]) != origin or node["origin"] != origin:
+                ok = False
+                break
+            node = by_id.get(node["parent"]) if node["parent"] else None
+            hops += 1
+            if hops > 64:
+                ok = False
+                break
+        if ok:
+            good.append(frame)
+    return good
+
+
+def fill_in_frame(cdp, frame_id: str, ref: str, origin: str, value: str) -> str | None:
+    """In an isolated world of this frame: find the field with this ref and run FILL_SECRET_FN on it (which checks the
+    field's kind, the frame's origin and every ancestor's, and that the field can be typed into, then types).
+    The status word it returns, or None when the frame holds no such element."""
+    selector = f'[data-collhive-ref="{ref}"]'
+    context = cdp.send("Page.createIsolatedWorld", {"frameId": frame_id, "worldName": SECRET_WORLD})["executionContextId"]
+    found = cdp.send("Runtime.evaluate", {"expression": f"document.querySelector({json.dumps(selector)})", "contextId": context})
+    object_id = (found.get("result") or {}).get("objectId")
+    if not object_id:
+        return None
+    done = cdp.send("Runtime.callFunctionOn", {
+        "objectId": object_id, "functionDeclaration": FILL_SECRET_FN, "returnByValue": True, "silent": True,
+        "arguments": [{"value": {"origin": origin, "value": value}}],
+    })
+    return (done.get("result") or {}).get("value") or "failed"
+
+
+def secret_in_world(cdp, ref: str, origin: str, value: str) -> str:
+    """Put *value* into the field with this ref, in a frame that is on *origin* with all its ancestors, going by the
+    browser's own list of frames. The value goes to no other frame and runs through no function of the page. Returns
+    FILL_SECRET_FN's status word, or `not_found`."""
+    for frame in frames_on_origin(cdp_frame_list(cdp), origin):
+        status = fill_in_frame(cdp, frame["id"], ref, origin, value)
+        if status is not None:
+            return status
+    return "not_found"
+
+
+class SubmitGuard:
+    """For the length of an action, every frame refuses to submit a form (see GUARD_ON_JS). When one tried, the
+    form was not sent, and the action ends with the browser_submit sentence."""
+
+    def __init__(self, call, page):
+        self.call, self.page = call, page
+        self.targets: list[tuple] = []  # (session, execution context id)
+        self.sessions: list = []
+
+    def _sessions(self):
+        context = self.call.session.context
+        yield context.new_cdp_session(self.page)
+        for frame in self.page.frames[1:]:
+            try:
+                yield context.new_cdp_session(frame)  # only a frame of its own process has a session of its own
+            except Exception:  # noqa: BLE001
+                continue
+
+    def __enter__(self):
+        done: set[str] = set()
+        for cdp in self._sessions():
+            self.sessions.append(cdp)
+            for frame in cdp_frame_list(cdp):
+                if frame["id"] in done:
+                    continue
+                try:
+                    context = cdp.send("Page.createIsolatedWorld", {"frameId": frame["id"], "worldName": GUARD_WORLD})["executionContextId"]
+                    cdp.send("Runtime.evaluate", {"expression": GUARD_ON_JS, "contextId": context})
+                except Exception:  # noqa: BLE001 - a frame of another process: its own session installs it
+                    continue
+                done.add(frame["id"])
+                self.targets.append((cdp, context))
+        return self
+
+    def release(self) -> int:
+        blocked = 0
+        for cdp, context in self.targets:
+            try:
+                answer = cdp.send("Runtime.evaluate", {"expression": GUARD_OFF_JS, "contextId": context, "returnByValue": True})
+                blocked += int((answer.get("result") or {}).get("value") or 0)
+            except Exception:  # noqa: BLE001 - the page navigated away: its guard went with it
+                continue
+        for cdp in self.sessions:
+            try:
+                cdp.detach()
+            except Exception:  # noqa: BLE001
+                pass
+        self.targets, self.sessions = [], []
+        return blocked
+
+    def __exit__(self, exc_type, exc, tb):
+        if self.release():
+            raise Refusal(SUBMIT_BLOCKED)
+        return False
+
+
+def clear_guards(call, page) -> None:
+    """Remove a guard that a killed call left behind (browser_submit starts with this)."""
+    guard = SubmitGuard(call, page)
+    try:
+        guard.__enter__()  # installing replaces any old listener...
+    finally:
+        guard.release()  # ...and releasing removes the new one
 
 
 # --- the live view -------------------------------------------------------------------------------------
@@ -927,8 +1110,9 @@ def tool_click(call: Call, args: dict) -> dict:
         raise Refusal("That element is disabled and cannot be clicked.")
     call.status(f"Clicking {facts['label'] or facts['tag']}")
     before = tab_ids(call)
-    report = watched(call, page, handle.click)
-    settle(call, page)
+    with SubmitGuard(call, page):
+        report = watched(call, page, handle.click)
+        settle(call, page)
     note = track_new_tabs(call, before)
     if note:
         call.notes.append(note)
@@ -959,7 +1143,8 @@ def tool_type(call: Call, args: dict) -> dict:
     if args.get("append"):
         current = handle.evaluate("el => el.isContentEditable ? el.innerText : (el.value || '')")
         text = (current or "") + text
-    handle.fill(text)  # never presses a key, so never Enter
+    with SubmitGuard(call, page):
+        handle.fill(text)  # never presses a key, so never Enter
     return page_facts(call, page)
 
 
@@ -975,9 +1160,10 @@ def tool_select(call: Call, args: dict) -> dict:
         raise Refusal("That element is not a select list. Use browser_click for a custom menu.")
     call.status("Choosing an option")
     try:
-        chosen = handle.select_option(value=option)
-        if not chosen:
-            chosen = handle.select_option(label=option)
+        with SubmitGuard(call, page):
+            chosen = handle.select_option(value=option)
+            if not chosen:
+                chosen = handle.select_option(label=option)
     except Exception as exc:  # noqa: BLE001
         if type(exc).__name__ == "TimeoutError":
             raise Refusal(f"No option has the value or label {option!r}. Call browser_read to see the options.") from None
@@ -988,12 +1174,17 @@ def tool_select(call: Call, args: dict) -> dict:
 
 
 def tool_check(call: Call, args: dict) -> dict:
-    wanted = bool(args.get("checked", True))
+    state = args.get("state") or "checked"
+    if state not in ("checked", "unchecked"):
+        raise Refusal("state must be checked or unchecked.")
+    wanted = state == "checked"
     page = call.page()
     call.live.follow(page, call.session.context)
     mask_all(page)
     _frame, handle = find_ref(page, args.get("ref"))
     facts = describe(handle)
+    if facts["submits"]:
+        raise Refusal(SUBMIT_REFUSAL)
     if not facts["checkable"]:
         raise Refusal("That element is not a checkbox or radio button.")
     if facts["disabled"]:
@@ -1001,7 +1192,8 @@ def tool_check(call: Call, args: dict) -> dict:
     if facts["type"] == "radio" and not wanted:
         raise Refusal("A radio button cannot be unticked; tick another one of its group instead.")
     call.status("Ticking a box" if wanted else "Unticking a box")
-    handle.set_checked(wanted)
+    with SubmitGuard(call, page):
+        handle.set_checked(wanted)
     result = page_facts(call, page)
     result["checked"] = wanted
     return result
@@ -1014,6 +1206,7 @@ def tool_submit(call: Call, args: dict) -> dict:
     _frame, handle = find_ref(page, args.get("ref"))
     facts = describe(handle)
     before = tab_ids(call)
+    clear_guards(call, page)  # a guard a killed call left behind would stop this very submit
     if facts["submits"]:
         call.status("Submitting the form")
         act = handle.click
@@ -1042,6 +1235,7 @@ SECRET_REFUSALS = {
     "not_secret_field": "This field is not a password or one-time code field, so no secret was typed.",
     "wrong_origin": "This page is not on the site the secret was asked for, so no secret was typed. Open the site's own page and ask again with its origin.",
     "not_editable": "This field cannot be typed into (it is hidden, disabled or read-only), so no secret was typed.",
+    "not_found": "This field is not on the page any more, so no secret was typed. Call browser_read and try again.",
 }
 
 
@@ -1064,26 +1258,35 @@ def read_secret(call: Call) -> tuple[str, str]:
 
 
 def tool_fill_secret(call: Call, args: dict) -> dict:
-    value, origin = read_secret(call)
     ref = check_ref(args.get("target"))
+    value, origin = read_secret(call)
     page = call.page()
     call.live.follow(page, call.session.context)
     mask_all(page)
-    _frame, handle = find_ref(page, ref)
-    facts = describe(handle)  # no value inside
-    if not (facts["password"] or facts["otp"]) or facts["tag"] != "input":
-        raise Refusal(SECRET_REFUSALS["not_secret_field"])
-    if origin_of(page.url) != origin or facts["frameOrigin"] != origin or any(a != origin for a in facts["ancestors"]):
+    frame, _handle = find_ref(page, ref)
+    # The origin is checked from the browser's own record of the frames, before the value goes anywhere. Nothing a
+    # page reports about itself (describe, its scripts) decides anything here.
+    if not frame_chain_on_origin(frame, origin):
         raise Refusal(SECRET_REFUSALS["wrong_origin"])
-    call.status(f"Typing a secret into {facts['label'] or 'the field'}")
+    call.status("Typing a secret into a field")
     try:
-        status = handle.evaluate(FILL_SECRET_JS, {"value": value, "origin": origin})
+        with SubmitGuard(call, page):
+            cdp = call.session.context.new_cdp_session(page)
+            try:
+                status = secret_in_world(cdp, ref, origin, value)
+            finally:
+                try:
+                    cdp.detach()
+                except Exception:  # noqa: BLE001
+                    pass
+    except Refusal:
+        raise
     except Exception as exc:  # noqa: BLE001 - its message could hold the value
         raise Refusal(FIXED_FAILURE.format(kind=type(exc).__name__)) from None
-    if status != "ok":
-        raise Refusal(SECRET_REFUSALS.get(status, FIXED_FAILURE.format(kind="refused")))
+    if not status.startswith("ok:"):
+        raise Refusal(SECRET_REFUSALS.get(status, FIXED_FAILURE.format(kind=status if status in ("not_found", "failed") else "refused")))
     result = page_facts(call, page)
-    result.update({"filled": True, "field": "password" if facts["password"] else "one-time code"})
+    result.update({"filled": True, "field": status[3:]})
     return result
 
 
@@ -1219,6 +1422,20 @@ def staged_files() -> list[str]:
     return sorted(n for n in names if not n.endswith(".crdownload") and os.path.isfile(os.path.join(folder, n)))
 
 
+def read_head(path: str, tries: int = 12, pause: float = 0.1) -> bytes:
+    """The first bytes of a staged file. Chromium creates it 0600 and the daemon's permission thread opens it to
+    the group a moment later, so a PermissionError is retried for about a second."""
+    for attempt in range(tries):
+        try:
+            with open(path, "rb") as handle:
+                return handle.read(16)
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(pause)
+    return b""
+
+
 def finish_file(call: Call, source: str, wanted_name: str, report: dict) -> None:
     """Check one staged file and move it: delete it with a sentence when it is too big or a program,
     else put it in /work/out (delivered after the call) or /work/downloads."""
@@ -1226,8 +1443,7 @@ def finish_file(call: Call, source: str, wanted_name: str, report: dict) -> None
     name = sanitise_name(wanted_name)
     try:
         size = os.path.getsize(source)
-        with open(source, "rb") as handle:
-            head = handle.read(16)
+        head = read_head(source)
     except OSError:
         report["refused"].append(f"{name}: the file could not be read, so it was dropped.")
         return
@@ -1385,12 +1601,17 @@ def add_downloads(call: Call, result: dict, report: dict) -> None:
         call.notes.append("Downloaded: " + ", ".join(f"{f['name']} ({human_size(f['bytes'])})" for f in report["files"]) + f"; {where}.")
 
 
+def watch_seconds(load_seconds: float) -> float:
+    """How long a click or submit follows a download it started: at most a minute (browser_download waits longer)."""
+    return min(load_seconds * 2, WATCH_MAX_SECONDS)
+
+
 def watched(call: Call, page, act) -> dict:
     """Run `act` (a click, a submit) with the downloads it starts followed to their end; returns their report."""
     watch = DownloadWatch(call).start()
     try:
         act()
-        watch.wait(page, begin_wait=0.4, total=call.load_ms / 1000.0 * 2)
+        watch.wait(page, begin_wait=0.4, total=watch_seconds(call.load_ms / 1000.0))
         return watch.collect()
     finally:
         watch.close()
@@ -1418,7 +1639,8 @@ def tool_download(call: Call, args: dict) -> dict:
             if facts["submits"]:
                 raise Refusal(SUBMIT_REFUSAL)
             call.status("Downloading")
-            handle.click()
+            with SubmitGuard(call, page):
+                handle.click()
         elif url:
             if len(call.session.pages()) >= MAX_TABS:
                 raise Refusal(f"{MAX_TABS} tabs are open. Close one with browser_tabs first.")
@@ -1506,7 +1728,8 @@ def tool_upload(call: Call, args: dict) -> dict:
     name = sanitise_name(os.path.basename(real))
     call.status(f"Attaching {name}")
     kind = mimetypes.guess_type(name)[0] or "application/octet-stream"
-    status = handle.evaluate(UPLOAD_JS, {"name": name, "type": kind, "data": data})
+    with SubmitGuard(call, page):
+        status = handle.evaluate(UPLOAD_JS, {"name": name, "type": kind, "data": data})
     if status != "ok":
         raise Refusal("That element is not a file input.")
     result = page_facts(call, page)
@@ -1522,13 +1745,45 @@ TOOLS = {
     "browser_wait_for": tool_wait_for, "browser_tabs": tool_tabs, "browser_back": tool_back,
     "browser_download": tool_download, "browser_upload": tool_upload, "browser_deliver": tool_deliver,
 }
+CALL_OVERHEAD_SECONDS = 25  # connecting, the live view's start and stop, the first mask
+
+
+def worst_case_seconds(tool: str, settings: dict) -> float:
+    """The longest a tool can take with these settings when every browser step runs into its timeout. The definition's
+    `timeout_seconds` of each tool must not be below this at the settings' largest values (a test checks it), or
+    CollHive would kill a call that is still doing what it was asked."""
+    a = settings["ACTION_TIMEOUT_SECONDS"]
+    load = settings["PAGE_LOAD_TIMEOUT_SECONDS"]
+    base = CALL_OVERHEAD_SECONDS
+    settle_twice = 2 * min(load, 10)
+    acting = base + GUARD_SECONDS
+    table = {
+        "browser_open": base + load + min(load, 10) + a,
+        "browser_read": base + 3 * a,
+        "browser_screenshot": base + 3 * a,
+        "browser_click": acting + 4 * a + watch_seconds(load) + settle_twice,
+        "browser_type": acting + 4 * a,
+        "browser_select": acting + 5 * a,
+        "browser_check": acting + 4 * a,
+        "browser_submit": acting + GUARD_SECONDS + 4 * a + watch_seconds(load) + settle_twice,
+        "browser_fill_secret": acting + 4 * a,
+        "browser_wait_for": base + 120 + 2 * a,
+        "browser_tabs": base + 3 * a,
+        "browser_back": base + load + 1 + a,
+        "browser_download": acting + 2 * a + 2 * load + a,
+        "browser_upload": acting + 4 * a,
+        "browser_deliver": 30,
+    }
+    return table[tool]
+
+
 NO_BROWSER = {"browser_deliver"}  # these never touch the page, so they never connect to it
 NO_LIVE_VIEW = {"browser_deliver"}
 
 # --- arguments and output ------------------------------------------------------------------------------
-BOOLEAN_FLAGS = {"new-tab": "new_tab", "full-page": "full_page", "append": "append", "checked": "checked", "idle": "idle"}
+BOOLEAN_FLAGS = {"new-tab": "new_tab", "full-page": "full_page", "append": "append", "idle": "idle"}
 VALUE_FLAGS = {"url", "mode", "max-chars", "offset", "ref", "name", "text", "role", "option", "target", "path",
-               "action", "tab", "direction", "timeout-seconds"}
+               "action", "tab", "direction", "timeout-seconds", "state"}
 
 
 def parse_args(argv: list[str]) -> dict:
