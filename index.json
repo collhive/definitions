@@ -409,8 +409,8 @@
             },
             {
               "path": "README.md",
-              "sha256": "f14a579418db1de2986a6db862f2486fa4e37faede650909fe0957085672e2c8",
-              "size": 11257
+              "sha256": "cc54649bb87907e11dac983d20b8dc57dfc58604ca8ec75a35f7b33b97613e97",
+              "size": 11554
             },
             {
               "path": "helpers/browser.py",

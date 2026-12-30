@@ -107,12 +107,15 @@ re-encoded smaller or dropped. The live view is for watching: the employee canno
   isolated world, so the page cannot remove it), and every browser session fails a request for a document
   that is not a GET (`Fetch`), which also catches `form.submit()` and a page that hid the event from the
   listener with its own earlier capturing listener. What the action did stays done (a typed value stays in
-  its field); the result says `submit_stopped` and points to `browser_submit`. Not caught: a form whose
-  method is GET, and data a page sends with `fetch` or XHR from its scripts. Those cannot be told from an
+  its field); the result says `submit_stopped` and points to `browser_submit`. Not caught: `form.submit()` on a form
+  whose method is GET (its `submit` event is stopped, but `form.submit()` raises none and a GET is let
+  through), and data a page sends with `fetch` or XHR from its scripts. Those cannot be told from an
   ordinary click; `browser_click` is a write for CollHive's ask-before-running rule (workspace default),
   which is the safeguard there.
-- The guard covers the frames that exist when an action starts. A frame created during the action, or the
-  new document after a navigation it caused, is covered only by the request guard.
+- A frame or tab that the page creates during an action is not guarded, by either guard: a new cross-origin
+  iframe that calls `form.submit()`, or `form.submit()` on a `target="_blank"` form (it opens a new tab), sends
+  its data. This is page-script behaviour of the same kind as `fetch` and XHR. The new document after a
+  navigation is covered only by the request guard.
 - A page can remove the `data-collhive-secret` mark from a field it took a secret into; the field is then
   redacted and masked by its type alone (`password`, `one-time-code`), as before the mark existed.
 - Downloads are denied by the browser unless a tool is watching (`download_restrictions`), so a page cannot
