@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Downloads</title></head>
+<body>
+<h1>Downloads</h1>
+<a id="doc" href="/files/report.txt">Report</a>
+<a id="exe" href="/files/setup.exe">Installer</a>
+<a id="renamed" href="/files/notes.txt.dat">Notes (really a program)</a>
+<a id="shell" href="/files/run.sh">Script</a>
+<a id="big" href="/files/big.dat">Big file</a>
+<a id="zip" href="/files/archive.zip">Archive</a>
+<a id="evil" href="/files/evil">Odd name</a>
+<button id="many" type="button" onclick="for (const n of ['a','b','c']) { const a=document.createElement('a'); a.href='/files/'+n+'.txt'; a.download=''; document.body.appendChild(a); a.click(); }">Three files</button>
+<a id="la" href="/files/a.txt">File A</a>
+<a id="lb" href="/files/b.txt">File B</a>
+<a id="lc" href="/files/c.txt">File C</a>
+<a id="script" href="/files/script.txt">Readme</a>
+<a id="page" href="/other.html">A page</a>
+</body></html>

@@ -390,6 +390,46 @@
           "version": "1.2.0"
         }
       ]
+    },
+    {
+      "categories": [
+        "web"
+      ],
+      "id": "browser",
+      "kind": "workspace",
+      "name": "Browser automation workspace",
+      "summary": "A real Chromium (Debian's package) that the assistant drives step by step: open a page, read it, click, type, choose, submit, take screenshots, download and upload files. The employee watches it live. Each conversation gets its own browser, and its tabs and cookies last for the session. Passwords and one-time codes come from the employee through a secret question and are typed without the assistant seeing them. Reaches any public website through the egress proxy unless an administrator limits the sites in Studio.",
+      "versions": [
+        {
+          "files": [
+            {
+              "path": "definition.yaml",
+              "sha256": "3f5176f4e0931a0e4bc913a030f0817bea60e35db20929cad2847d53607f5431",
+              "size": 19931
+            },
+            {
+              "path": "README.md",
+              "sha256": "b1ad9c160d89546bb9e2b909763af84a2e5907daadd98e7a935e8ace627043ce",
+              "size": 8282
+            },
+            {
+              "path": "helpers/browser.py",
+              "sha256": "a0cb0797a2a9e0be066b7041d15f80b8eb29241fca0d4ecbe59be29f4618386a",
+              "size": 71654
+            },
+            {
+              "path": "helpers/browser_daemon.py",
+              "sha256": "c92e8e45b75ae43458baa3c74b21475ab2ff08c296f6848d51af5d23898a1ff6",
+              "size": 9264
+            }
+          ],
+          "path": "workspaces/browser/1.0.0",
+          "requires": {
+            "definition_schema": 7
+          },
+          "version": "1.0.0"
+        }
+      ]
     }
   ],
   "index_schema": 1

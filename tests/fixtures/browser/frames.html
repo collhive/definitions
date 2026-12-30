@@ -1,0 +1,5 @@
+<!doctype html><html><head><title>Frames</title></head><body>
+<h1>Outer page</h1>
+<iframe id="inner" src="" title="login frame"></iframe>
+<script>document.getElementById('inner').src = location.search.slice(1) || '/login.html';</script>
+</body></html>

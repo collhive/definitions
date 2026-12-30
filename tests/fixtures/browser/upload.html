@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Upload</title></head>
+<body>
+<h1>Upload</h1>
+<label for="f">Attachment</label>
+<input id="f" type="file">
+<div id="info"></div>
+<script>
+document.getElementById('f').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  const buf = new Uint8Array(await f.arrayBuffer());
+  let h = 0; for (const b of buf) h = (h * 31 + b) >>> 0;
+  document.getElementById('info').textContent = 'name=' + f.name + ' size=' + f.size + ' hash=' + h + ' type=' + f.type;
+});
+</script>
+</body></html>

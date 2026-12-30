@@ -17,3 +17,4 @@ definitions:
   service/store: [memory]
   service/web-search: [web]
   workspace/blender: [media]
+  workspace/browser: [web]
